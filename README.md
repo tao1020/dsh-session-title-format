@@ -36,3 +36,16 @@ Install the directory as a local bundle (`plugin_manager` `install_bundle`, or *
 The number registry lives at `~/.local/state/dsh-session-title-format/numbers.json`; deleting it restarts numbering at `1` for sessions titled afterwards and can duplicate numbers already shown.
 
 See `docs/DETAIL.md` (Chinese) for the rules and limitations.
+
+## Repairing session logs written by older builds
+
+Builds before 0.1.1 wrote `source.kind = "dsh-session-title-format"` into `session/title-llm-request` events. DSH only accepts `dsh-session-title-llm` there, so those sessions refuse to load with `SessionFormatError: session/title-llm-request messages do not represent messageSeqs`.
+
+`scripts/repair-session-logs.py` rewrites the source kind in every log under `~/.dsh/sessions` (keeping a `.orig-fix` copy), re-sorts rows by seq, and recreates a `job/registered` row dropped by a write race:
+
+```bash
+python3 scripts/repair-session-logs.py          # report only, exit 1 if repair needed
+python3 scripts/repair-session-logs.py --apply  # rewrite the affected logs
+```
+
+Quit the app first; a running app keeps appending to the logs it has open.
