@@ -1,6 +1,6 @@
 {
   "name": "@local/session-title-format",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Format automatic session titles as <number>-[<component>]<task>, for example 3-[cdc]测试kafkachangefeed.",
   "type": "module",
