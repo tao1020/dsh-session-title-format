@@ -45,7 +45,9 @@ function userMessage(text) {
     id: randomUUID(),
     role: 'user',
     content: [{ type: 'text', text }],
-    source: { kind: 'dsh-session-title-format' },
+    // The Harness session format only admits the built-in title source kind for
+    // session/title-llm-request payloads; anything else makes the log unloadable.
+    source: { kind: 'dsh-session-title-llm' },
   }
 }
 
