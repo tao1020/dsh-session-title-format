@@ -1,8 +1,10 @@
 /**
- * Deterministic construction of `<number>-[<component>]<task>` session titles.
+ * Deterministic construction of `[<component>]<task>` session titles.
  *
  * The model only proposes wording; these helpers guarantee the shape even when
- * it answers with a bare phrase, an extra bracket, its own number, or Markdown.
+ * it answers with a bare phrase, an extra bracket, a stale number, or Markdown.
+ * A numeric prefix is parsed for compatibility with titles written by earlier
+ * builds, but it is never emitted again.
  */
 
 /** Same byte ceiling the session-title service normalizes to. */
@@ -12,7 +14,7 @@ const MAX_COMPONENT_CHARS = 24
 /** Task wording is capped so the prefix and component never crowd out the title. */
 const MAX_TASK_CHARS = 48
 /** Used when the model never named a component. */
-const PLACEHOLDER_COMPONENT = '其他'
+export const PLACEHOLDER_COMPONENT = '其他'
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/gu
 const EDGE_QUOTES = /^[`"'“”‘’「」『』*]+|[`"'“”‘’「」『』*]+$/gu
@@ -84,6 +86,16 @@ function splitTitle(output) {
   return task.length === 0 ? undefined : { component: PLACEHOLDER_COMPONENT, task }
 }
 
+/**
+ * Parse any title-shaped text into its component and task.
+ * Used to compare a proposed title with the accepted main line.
+ * @param output - title text, with or without the number and bracket.
+ * @returns the parsed parts, or `undefined` when nothing usable is left.
+ */
+export function parseTitleParts(output) {
+  return splitTitle(output)
+}
+
 /** Remove trailing code points until the title fits the service's byte ceiling. */
 function fitTitle(title) {
   const chars = Array.from(title)
@@ -92,14 +104,12 @@ function fitTitle(title) {
 }
 
 /**
- * Build the final title from model text.
+ * Build the final unnumbered title from model text.
  * @param output - raw model text; the first meaningful line is used.
- * @param ordinal - stable workspace number, or `undefined` for a subagent session.
  * @returns the formatted title, or `undefined` when the model produced nothing usable.
  */
-export function formatTitleFromText(output, ordinal) {
+export function formatTitleFromText(output) {
   const split = splitTitle(output)
   if (split === undefined) return undefined
-  const prefix = ordinal === undefined ? '' : `${ordinal}-`
-  return fitTitle(`${prefix}[${split.component}]${split.task}`)
+  return fitTitle(`[${split.component}]${split.task}`)
 }

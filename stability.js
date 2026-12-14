@@ -1,0 +1,163 @@
+/**
+ * Deterministic protection of an accepted main-line title.
+ *
+ * Prompt instructions alone cannot stop a model from narrowing a broad title to
+ * the newest local request. These helpers decide, from the conversation itself,
+ * whether a proposed title may replace the current one. A detail inside the same
+ * project never replaces the main line; the earliest main request may recover or
+ * widen it, and a sustained move to another project needs several new messages
+ * that actually support the new task.
+ */
+
+import { PLACEHOLDER_COMPONENT, parseTitleParts } from './format.js'
+
+/** A move to another project needs this many new messages that support the new task. */
+export const MIN_SUPPORTING_FRESH_MESSAGES_FOR_SHIFT = 3
+/** Fraction of a candidate's terms a message must contain to support it. */
+export const SUPPORT_COVERAGE = 0.5
+/** Term overlap at or above this ratio means the task did not really change. */
+const SAME_TASK_OVERLAP = 0.8
+
+const CJK_RUN = /[\u3400-\u9fff]+/gu
+const LATIN_WORD = /[a-z0-9]+/gu
+
+/**
+ * Extract comparable terms: CJK runs become character bigrams (single-character
+ * runs stay as one term), and Latin words of at least two characters are kept.
+ * This needs no dictionary, so it works for mixed Chinese/English messages.
+ * @param text - any message or task wording.
+ * @returns the distinct terms.
+ */
+export function extractTerms(text) {
+  const terms = new Set()
+  const lower = String(text ?? '').toLowerCase()
+  for (const run of lower.match(CJK_RUN) ?? []) {
+    const chars = Array.from(run)
+    if (chars.length === 1) {
+      terms.add(chars[0])
+      continue
+    }
+    for (let index = 0; index < chars.length - 1; index += 1) {
+      terms.add(`${chars[index]}${chars[index + 1]}`)
+    }
+  }
+  for (const word of lower.match(LATIN_WORD) ?? []) {
+    if (word.length >= 2) terms.add(word)
+  }
+  return terms
+}
+
+/** Whether one message covers enough of the task's terms to support it. */
+function supports(taskTerms, text) {
+  if (taskTerms.size === 0) return false
+  const present = extractTerms(text)
+  let matched = 0
+  for (const term of taskTerms) {
+    if (present.has(term)) matched += 1
+  }
+  return matched / taskTerms.size >= SUPPORT_COVERAGE
+}
+
+/** Task width in code points; a recovery or widening must be broader than the current task. */
+function taskWidth(task) {
+  return Array.from(task).length
+}
+
+/** Whether the proposed task is broader than the current one, not a narrower detail. */
+function isWidening(currentTask, candidateTask) {
+  const currentTerms = extractTerms(currentTask)
+  const candidateTerms = extractTerms(candidateTask)
+  return taskWidth(candidateTask) > taskWidth(currentTask)
+    && candidateTerms.size >= currentTerms.size
+}
+
+/** Whether two task wordings describe essentially the same task. */
+function sharesTask(currentTask, candidateTask) {
+  const currentTerms = extractTerms(currentTask)
+  const candidateTerms = extractTerms(candidateTask)
+  if (currentTerms.size === 0 || candidateTerms.size === 0) return currentTask === candidateTask
+  let shared = 0
+  for (const term of currentTerms) {
+    if (candidateTerms.has(term)) shared += 1
+  }
+  return shared / Math.max(currentTerms.size, candidateTerms.size) >= SAME_TASK_OVERLAP
+}
+
+/**
+ * Whether the earliest main request still supports the proposed task wording.
+ * Such a proposal is a recovery or widening of the main line, not a local detail.
+ */
+export function mainRequestSupports(task, mainRequestTexts) {
+  const terms = extractTerms(task)
+  return mainRequestTexts.some(text => supports(terms, text))
+}
+
+/**
+ * Human messages that arrived after the current title's source messages.
+ * The plugin reports the current title's original seqs when it keeps that title,
+ * so this window grows across turns until the title actually changes.
+ */
+export function freshMessages(messages, currentTitle) {
+  const seqs = currentTitle?.messageSeqs ?? []
+  if (seqs.length === 0) return [...messages]
+  const watermark = Math.max(...seqs)
+  return messages.filter(message => message.seq > watermark)
+}
+
+/**
+ * Count fresh messages that actually support the proposed task wording.
+ * Counting messages alone is not evidence of a shift: three unrelated
+ * follow-ups must not open the gate.
+ */
+export function countSupportingFreshMessages(task, messages, currentTitle) {
+  const terms = extractTerms(task)
+  return freshMessages(messages, currentTitle).filter(message => supports(terms, message.text)).length
+}
+
+/**
+ * Decide whether the proposed title must be discarded in favor of the current one.
+ * A user rename is always kept, a fallback, unparsable, placeholder, or another
+ * provider's title is never protected, and a numeric prefix is ignored when parsing.
+ *
+ * Same project: a change is accepted only when the earliest main request
+ * supports the proposed task and it widens a title the main request does not
+ * already support, or widens a supported title. Narrowing a supported main
+ * line, or any task the main request does not support, stays a local detail.
+ * Another project: a rename that keeps the task is rejected, a drifted title
+ * may still be recovered to a wider main-request-supported task, and any other
+ * move needs at least three fresh human messages that support the new task.
+ * @param options - current snapshot, proposed title, full message list, main-request texts, this provider's id.
+ * @returns true when the current title must be kept.
+ */
+export function shouldKeepCurrentTitle({ currentTitle, candidate, messages, mainRequestTexts, providerId }) {
+  if (currentTitle === undefined) return false
+  if (currentTitle.source.kind === 'user') return true
+  if (currentTitle.source.kind !== 'provider') return false
+  // A title from another provider uses that provider's shape; convert it.
+  if (providerId !== undefined && currentTitle.source.provider !== providerId) return false
+  const previous = parseTitleParts(currentTitle.title)
+  const next = parseTitleParts(candidate)
+  if (previous === undefined || next === undefined) return false
+  // A placeholder project is not a stable anchor; let a real one replace it.
+  if (previous.component === PLACEHOLDER_COMPONENT) return false
+  // Keep a real project when the model could not name a replacement project.
+  if (next.component === PLACEHOLDER_COMPONENT) return true
+
+  const candidateSupported = mainRequestSupports(next.task, mainRequestTexts)
+  const currentSupported = mainRequestSupports(previous.task, mainRequestTexts)
+
+  if (previous.component === next.component) {
+    if (!candidateSupported) return true
+    // A title the main request does not cover may be pulled back to the main line.
+    if (!currentSupported) return false
+    // When the main request already covers the current title, only a wider task
+    // is a recovery; narrowing it to a detail mentioned by the request is not.
+    return !isWidening(previous.task, next.task)
+  }
+
+  // Changing only the project label, while keeping the task, is not a shift.
+  if (sharesTask(previous.task, next.task)) return true
+  // A drifted title may be corrected to a wider main-request-supported task.
+  if (!currentSupported && candidateSupported && isWidening(previous.task, next.task)) return false
+  return countSupportingFreshMessages(next.task, messages, currentTitle) < MIN_SUPPORTING_FRESH_MESSAGES_FOR_SHIFT
+}

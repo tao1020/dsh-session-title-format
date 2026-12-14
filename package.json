@@ -1,8 +1,8 @@
 {
   "name": "@local/session-title-format",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
-  "description": "Format automatic session titles as <number>-[<component>]<task>, for example 3-[cdc]测试kafkachangefeed.",
+  "description": "Name conversations by their project and main goal as [<project>]<task>, without numbering.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -13,7 +13,8 @@
     "index.js",
     "llm.js",
     "format.js",
-    "numbers.js",
+    "context.js",
+    "stability.js",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
@@ -21,7 +22,7 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test test/format.test.js test/numbers.test.js test/llm.test.js test/plugin.test.js"
+    "test": "node --test test/*.test.js"
   },
   "dsh": {
     "bundle": {
