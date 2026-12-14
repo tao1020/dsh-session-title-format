@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Numbered session titles",
-    "description": "Rewrites automatic session titles as <number>-[<component>]<task>, for example 3-[cdc]测试kafkachangefeed. The number stays fixed per workspace; the component is chosen by the model.",
+    "title": "Main-line session titles",
+    "description": "Summarize the project and the conversation's main line as [<project>]<task>. Keep the project stable, omit numbers, and avoid rewriting the title for local follow-ups.",
     "detail": "docs/DETAIL.md"
   }
 }

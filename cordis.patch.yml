@@ -1,4 +1,4 @@
-# Replace the shipped free-form title provider with the numbered/bracketed format.
+# Replace the shipped free-form title provider with unnumbered main-line titles.
 - id: optional-session-title-all-prompts
   disabled: true
 

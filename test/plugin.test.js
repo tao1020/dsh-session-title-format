@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -14,7 +14,8 @@ const config = {
 
 /** Capture the registered provider against a fake context. */
 async function loadProvider(configuration = config) {
-  process.env.HOME = mkdtempSync(join(tmpdir(), 'title-home-'))
+  const home = mkdtempSync(join(tmpdir(), 'title-home-'))
+  process.env.HOME = home
   const plugin = await import('../index.js')
   let provider
   const ctx = {
@@ -26,8 +27,8 @@ async function loadProvider(configuration = config) {
           config: { provider: 'fake', model: 'fake-model' },
           stream: async function* stream() {
             yield { type: 'block-start', index: 0, blockType: 'text' }
-            yield { type: 'text-delta', index: 0, text: '1-[cdc]测试kafka' }
-            yield { type: 'block-end', index: 0, block: { type: 'text', text: '1-[cdc]测试kafka' } }
+            yield { type: 'text-delta', index: 0, text: '[cdc]测试kafka' }
+            yield { type: 'block-end', index: 0, block: { type: 'text', text: '[cdc]测试kafka' } }
             yield { type: 'finish', reason: { kind: 'stop' } }
           },
         })
@@ -35,7 +36,7 @@ async function loadProvider(configuration = config) {
     },
   }
   plugin.apply(ctx, configuration)
-  return { provider, plugin }
+  return { provider, plugin, home }
 }
 
 function request(header) {
@@ -59,18 +60,24 @@ test('the plugin registers one all-prompts provider', async () => {
   assert.equal(provider.id, 'session-title-format')
 })
 
-test('the first titled session is numbered 1 and keeps it', async () => {
+test('titles carry no number and stay stable across calls', async () => {
   const { provider } = await loadProvider()
   const first = await provider.generate(request({ id: 's1', cwd: '/w', createdAt: 1 }))
-  assert.equal(first.title, '1-[cdc]测试kafka')
+  assert.equal(first.title, '[cdc]测试kafka')
   const again = await provider.generate(request({ id: 's1', cwd: '/w', createdAt: 1 }))
-  assert.equal(again.title, '1-[cdc]测试kafka')
+  assert.equal(again.title, '[cdc]测试kafka')
 })
 
-test('subagent sessions are titled without a number', async () => {
+test('subagent sessions are titled the same way', async () => {
   const { provider } = await loadProvider()
   const subagent = await provider.generate(request({ id: 's2', cwd: '/w', createdAt: 2, origin: 'subagent' }))
   assert.equal(subagent.title, '[cdc]测试kafka')
+})
+
+test('no number registry is read or written', async () => {
+  const { provider, home } = await loadProvider()
+  await provider.generate(request({ id: 's3', cwd: '/w', createdAt: 3 }))
+  assert.equal(existsSync(join(home, '.local', 'state', 'dsh-session-title-format', 'numbers.json')), false)
 })
 
 test('invalid configuration fails at apply time with a clear message', async () => {
