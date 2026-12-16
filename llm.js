@@ -5,6 +5,9 @@ import { randomUUID } from 'node:crypto'
 /** Largest delay `setTimeout` accepts; larger values fire immediately. */
 const MAX_TIMER_DELAY_MS = 2147483647
 
+/** Maximum number of priority model routes a user may configure. */
+export const MAX_MODEL_ROUTES = 20
+
 /** Reject a value that is not a positive integer. */
 function assertPositiveInteger(field, value) {
   if (!Number.isInteger(value) || value <= 0) {
@@ -14,9 +17,37 @@ function assertPositiveInteger(field, value) {
 }
 
 /**
+ * Validate and detach an ordered list of model routes.
+ * @param raw - configured route list.
+ * @returns fresh `{ provider, model }` entries in priority order.
+ */
+export function normalizeRoutes(raw) {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('session-title-format: routes must be an array')
+  if (raw.length > MAX_MODEL_ROUTES) {
+    throw new Error(`session-title-format: routes must contain at most ${MAX_MODEL_ROUTES} entries`)
+  }
+  const seen = new Set()
+  return raw.map((entry, index) => {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`session-title-format: routes[${index}] must be an object with provider and model`)
+    }
+    const provider = typeof entry.provider === 'string' ? entry.provider.trim() : ''
+    const model = typeof entry.model === 'string' ? entry.model.trim() : ''
+    if (provider.length === 0 || model.length === 0) {
+      throw new Error(`session-title-format: routes[${index}] requires non-empty provider and model strings`)
+    }
+    const key = `${provider}\u0000${model}`
+    if (seen.has(key)) throw new Error(`session-title-format: duplicate route ${provider}/${model}`)
+    seen.add(key)
+    return { provider, model }
+  })
+}
+
+/**
  * Validate and detach the execution controls of the plugin configuration.
  * @param config - raw Cordis row configuration.
- * @returns the four positive-integer bounds plus the optional route pair.
+ * @returns the four positive-integer bounds plus the ordered route list.
  */
 export function resolveExecutionConfig(config) {
   const value = config ?? {}
@@ -24,18 +55,22 @@ export function resolveExecutionConfig(config) {
   if (timeoutMs > MAX_TIMER_DELAY_MS) {
     throw new Error(`session-title-format: timeoutMs must not exceed ${MAX_TIMER_DELAY_MS}`)
   }
+  const routes = normalizeRoutes(value.routes)
   const hasProvider = value.provider !== undefined
   if (hasProvider !== (value.model !== undefined)) {
     throw new Error('session-title-format: provider and model must be supplied together')
   }
-  if (hasProvider && (typeof value.provider !== 'string' || value.provider.length === 0 || typeof value.model !== 'string' || value.model.length === 0)) {
+  if (hasProvider && (typeof value.provider !== 'string' || value.provider.trim().length === 0 || typeof value.model !== 'string' || value.model.trim().length === 0)) {
     throw new Error('session-title-format: provider and model overrides must be non-empty strings')
+  }
+  if (routes.length === 0 && hasProvider) {
+    routes.push({ provider: value.provider.trim(), model: value.model.trim() })
   }
   return {
     maxInputBytes: assertPositiveInteger('maxInputBytes', value.maxInputBytes),
     maxOutputTokens: assertPositiveInteger('maxOutputTokens', value.maxOutputTokens),
     timeoutMs,
-    ...hasProvider ? { provider: value.provider, model: value.model } : {},
+    routes,
   }
 }
 
@@ -112,7 +147,7 @@ export async function assembleChunks(stream, signal = new AbortController().sign
  * @param config - validated execution controls.
  * @param request - service-owned session, route, messages, and cancellation.
  * @param titleProvider - registered provider identity recorded with the request.
- * @param prepared - system prompt, framed input, source message seqs, and reasoning selector.
+ * @param prepared - system prompt, framed input, source message seqs, reasoning selector, and optional exact route.
  * @returns assembled text blocks, the terminal finish, and the exact route used.
  */
 export async function executeTitleRequest(ctx, config, request, titleProvider, prepared) {
@@ -122,15 +157,13 @@ export async function executeTitleRequest(ctx, config, request, titleProvider, p
   if (inputBytes > config.maxInputBytes) {
     throw new Error(`session-title-format: input is ${inputBytes} bytes, exceeding maxInputBytes ${config.maxInputBytes}`)
   }
-  const route = config.provider !== undefined && config.model !== undefined
-    ? { provider: config.provider, model: config.model }
-    : request.route
+  const route = prepared.route ?? request.route
   if (route === undefined) {
-    throw new Error('session-title-format: no logged request route is available; configure provider and model together')
+    throw new Error('session-title-format: no model route is available; choose a model in settings or use a session with a selected model')
   }
   const messages = [userMessage(prepared.input)]
   const signal = requestDeadline(request.signal, config.timeoutMs)
-  const maxTokens = config.maxOutputTokens
+  const maxTokens = prepared.maxTokens ?? config.maxOutputTokens
   const call = await ctx.llm.prepareCall({ ...route, maxTokens }, signal, (controls, model) => {
     const effort = prepared.selectReasoningEffort(model)
     return effort === undefined ? controls : { ...controls, reasoningEffort: effort }

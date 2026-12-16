@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assembleChunks, resolveExecutionConfig } from '../llm.js'
+import { assembleChunks, normalizeRoutes, resolveExecutionConfig } from '../llm.js'
 
 async function* chunks(...items) {
   for (const item of items) yield item
@@ -50,9 +50,43 @@ test('execution config rejects missing, non-positive, and unpaired values', () =
   assert.throws(() => resolveExecutionConfig({ ...base, timeoutMs: undefined }), /timeoutMs must be a positive integer/)
   assert.throws(() => resolveExecutionConfig({ ...base, maxOutputTokens: 0 }), /maxOutputTokens must be a positive integer/)
   assert.throws(() => resolveExecutionConfig({ ...base, provider: 'p' }), /provider and model must be supplied together/)
-  assert.deepEqual(resolveExecutionConfig(base), base)
+  assert.deepEqual(resolveExecutionConfig(base), { ...base, routes: [] })
   assert.deepEqual(
     resolveExecutionConfig({ ...base, provider: 'p', model: 'm' }),
-    { ...base, provider: 'p', model: 'm' },
+    { ...base, routes: [{ provider: 'p', model: 'm' }] },
   )
+})
+
+test('routes normalize to trimmed copies in priority order', () => {
+  const input = [{ provider: ' p1 ', model: ' m1 ' }, { provider: 'p2', model: 'm2' }]
+  assert.deepEqual(normalizeRoutes(input), [
+    { provider: 'p1', model: 'm1' },
+    { provider: 'p2', model: 'm2' },
+  ])
+  assert.notEqual(normalizeRoutes(input)[0], input[0])
+  assert.deepEqual(normalizeRoutes(undefined), [])
+})
+
+test('routes reject malformed, empty, duplicate, and oversized lists', () => {
+  assert.throws(() => normalizeRoutes('p/m'), /routes must be an array/)
+  assert.throws(() => normalizeRoutes([null]), /routes\[0\] must be an object/)
+  assert.throws(() => normalizeRoutes([{ provider: 'p', model: '' }]), /requires non-empty provider and model/)
+  assert.throws(() => normalizeRoutes([{ provider: 'p', model: 'm' }, { provider: 'p', model: 'm' }]), /duplicate route p\/m/)
+  assert.throws(
+    () => normalizeRoutes(Array.from({ length: 21 }, (_, i) => ({ provider: 'p', model: `m${i}` }))),
+    /at most 20 entries/,
+  )
+})
+
+test('an explicit route list takes precedence over the legacy single route', () => {
+  const resolved = resolveExecutionConfig({
+    ...base,
+    provider: 'legacy',
+    model: 'legacy-model',
+    routes: [{ provider: 'primary', model: 'm1' }, { provider: 'fallback', model: 'm2' }],
+  })
+  assert.deepEqual(resolved.routes, [
+    { provider: 'primary', model: 'm1' },
+    { provider: 'fallback', model: 'm2' },
+  ])
 })

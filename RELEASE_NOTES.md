@@ -1,3 +1,11 @@
+# v0.3.0 — Priority title models
+
+- Add a **Title models** settings tab. Pick models from the same catalog as the session model selector; no manual provider or model typing.
+- Configure an ordered priority list. Each title request tries model 1, falls back to model 2 when the first route is unavailable, fails, times out, or returns unusable output, and so on through the list.
+- Save the list through DSH's config editor so it persists in the profile configuration; an empty list keeps the previous behavior of using the session's current model route.
+- Log one `session/title-llm-request` event per attempted route, and report every attempted route if all of them fail.
+- Retry a route once with a larger output budget (at least 4096 tokens) when a reasoning model reaches `max-tokens` before writing a title.
+
 # v0.2.0 — Unnumbered main-line titles
 
 - Drop workspace numbering entirely. Automatic titles are now `[<project>]<task>`: one stable project bracket plus the conversation's main line. The plugin no longer reads or writes a number registry; a `numbers.json` left by an older build stays on disk untouched.
