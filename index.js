@@ -4,6 +4,7 @@ import { executeTitleRequest, resolveExecutionConfig } from './llm.js'
 import { formatTitleFromText } from './format.js'
 import { buildTitleInput } from './context.js'
 import { shouldKeepCurrentTitle } from './stability.js'
+import { createSettingsController, SETTINGS_CHANNEL } from './settings.js'
 
 export const name = 'session-title-format'
 export const inject = ['llm', 'sessionTitle']
@@ -61,7 +62,9 @@ function textFromResponse(response) {
     throw new Error('session-title-format: title output must contain text only')
   }
   if (response.finish.kind === 'max-tokens') {
-    throw new Error('session-title-format: title output reached maxOutputTokens')
+    const error = new Error('session-title-format: title output reached maxOutputTokens')
+    error.code = 'TITLE_MAX_TOKENS'
+    throw error
   }
   if (response.finish.kind !== 'stop') {
     throw new Error(`session-title-format: unexpected title finish "${String(response.finish.kind)}"`)
@@ -96,35 +99,100 @@ export function apply(ctx, config) {
         currentTitle: current?.title,
         maxInputBytes: resolved.maxInputBytes,
       })
-      const response = await executeTitleRequest(ctx, resolved, request, titleProvider, {
-        system: systemPrompt(resolved, current !== undefined),
-        input: context.input,
-        messageSeqs: context.messageSeqs,
-        selectReasoningEffort,
-      })
-      const proposed = formatTitleFromText(textFromResponse(response))
-      if (proposed === undefined) throw new Error('session-title-format: title output contained no usable words')
-      const keep = shouldKeepCurrentTitle({
-        currentTitle: current,
-        candidate: proposed,
-        messages: request.messages,
-        // Only the earliest request is the main-request anchor. The input group
-        // may hold a second early message, and a follow-up must not support itself.
-        mainRequestTexts: context.groups.mainRequest.slice(0, 1).map(message => message.text),
-        providerId: titleProvider,
-      })
-      if (keep) {
-        return {
-          // Keeping the main line still drops a number written by an older build;
-          // the log's old title event is not rewritten.
-          title: formatTitleFromText(current.title) ?? current.title,
-          // Report the accepted title's own seqs so new messages stay countable
-          // as "since the title was accepted" until the title actually changes.
-          messageSeqs: current.messageSeqs.length > 0 ? [...current.messageSeqs] : context.messageSeqs,
-          model: response.model,
+      const system = systemPrompt(resolved, current !== undefined)
+      const routes = resolved.routes.length > 0 ? resolved.routes : [request.route]
+      const failures = []
+      for (const route of routes) {
+        const label = route === undefined ? 'session route' : `${route.provider}/${route.model}`
+        let maxTokens = resolved.maxOutputTokens
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (request.signal?.aborted) throw new Error('session-title-format: title request aborted')
+          try {
+            const response = await executeTitleRequest(ctx, resolved, request, titleProvider, {
+              system,
+              input: context.input,
+              messageSeqs: context.messageSeqs,
+              route,
+              maxTokens,
+              selectReasoningEffort,
+            })
+            const proposed = formatTitleFromText(textFromResponse(response))
+            if (proposed === undefined) throw new Error('session-title-format: title output contained no usable words')
+            const keep = shouldKeepCurrentTitle({
+              currentTitle: current,
+              candidate: proposed,
+              messages: request.messages,
+              // Only the earliest request is the main-request anchor. The input group
+              // may hold a second early message, and a follow-up must not support itself.
+              mainRequestTexts: context.groups.mainRequest.slice(0, 1).map(message => message.text),
+              providerId: titleProvider,
+            })
+            if (keep) {
+              return {
+                // Keeping the main line still drops a number written by an older build;
+                // the log's old title event is not rewritten.
+                title: formatTitleFromText(current.title) ?? current.title,
+                // Report the accepted title's own seqs so new messages stay countable
+                // as "since the title was accepted" until the title actually changes.
+                messageSeqs: current.messageSeqs.length > 0 ? [...current.messageSeqs] : context.messageSeqs,
+                model: response.model,
+              }
+            }
+            return { title: proposed, messageSeqs: context.messageSeqs, model: response.model }
+          } catch (error) {
+            if (request.signal?.aborted) throw error
+            const canRetryWithMoreTokens = error?.code === 'TITLE_MAX_TOKENS'
+              && attempt === 0
+              && maxTokens < 4096
+            if (canRetryWithMoreTokens) {
+              maxTokens = Math.min(Math.max(maxTokens * 4, 4096), 8192)
+              continue
+            }
+            const message = error instanceof Error ? error.message : String(error)
+            failures.push(`${label}: ${message}`)
+            ctx.logger?.warn?.(`session-title-format: title route ${label} failed: ${message}`)
+            break
+          }
         }
       }
-      return { title: proposed, messageSeqs: context.messageSeqs, model: response.model }
+      throw new Error(`session-title-format: all title model routes failed (${failures.join('; ')})`)
     },
+  })
+
+  registerSettingsRpc(ctx, resolved)
+}
+
+/** Expose the model priority list to the settings page; saving uses the config editor. */
+function registerSettingsRpc(ctx, resolved) {
+  if (typeof ctx.inject !== 'function') return
+  ctx.inject(['connection', 'webServer'], uiCtx => {
+    const entry = ctx.fiber?.entry
+    const editor = ctx.get?.('configEditor')
+    const writable = () => Boolean(entry && editor)
+    const controller = createSettingsController({
+      readRoutes: () => resolved.routes,
+      writable,
+      writeRoutes: async routes => {
+        if (!entry || !editor) throw new Error('Title model settings cannot be saved in this profile')
+        await editor.edit(entry, current => {
+          const next = {
+            ...(current ?? {}),
+            routes: routes.map(route => ({ provider: route.provider, model: route.model })),
+          }
+          // Drop the legacy single-route fields once an explicit list is saved.
+          delete next.provider
+          delete next.model
+          return next
+        })
+      },
+    })
+    const rpcContext = typeof uiCtx.extend === 'function'
+      ? uiCtx.extend({ webServer: uiCtx.get?.('webServer') })
+      : uiCtx
+    const connection = rpcContext.get?.('connection')
+    if (typeof connection?.rpc?.handle !== 'function') return
+    const dispose = connection.rpc.handle(SETTINGS_CHANNEL, (endpoint, payload, signal, peer) =>
+      controller.handle(endpoint, payload, signal, peer))
+    uiCtx.effect?.(() => () => { void dispose?.() }, 'session-title-format: settings rpc')
   })
 }
