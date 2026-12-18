@@ -13,8 +13,9 @@ function controller(overrides = {}) {
   const writes = []
   const instance = createSettingsController({
     readRoutes: () => [{ provider: 'p1', model: 'm1' }],
+    readReasoningEffort: () => 'off',
     writable: () => true,
-    writeRoutes: async routes => { writes.push(routes) },
+    writeRoutes: async (routes, reasoningEffort) => { writes.push({ routes, reasoningEffort }) },
     ...overrides,
   })
   return { instance, writes }
@@ -24,7 +25,7 @@ test('get returns a detached route list and writability', async () => {
   const { instance } = controller()
   const result = await instance.handle('get', null, new AbortController().signal, owner)
   assert.equal(result.ok, true)
-  assert.deepEqual(result.value, { routes: [{ provider: 'p1', model: 'm1' }], writable: true })
+  assert.deepEqual(result.value, { routes: [{ provider: 'p1', model: 'm1' }], reasoningEffort: 'off', writable: true })
 })
 
 test('set validates and persists a normalized route list', async () => {
@@ -34,7 +35,20 @@ test('set validates and persists a normalized route list', async () => {
   }, new AbortController().signal, owner)
   assert.equal(result.ok, true)
   assert.deepEqual(result.value.routes, [{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'm2' }])
-  assert.deepEqual(writes, [[{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'm2' }]])
+  assert.deepEqual(writes, [{ routes: [{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'm2' }], reasoningEffort: 'off' }])
+})
+
+test('set validates and persists the reasoning effort', async () => {
+  const { instance, writes } = controller()
+  const high = await instance.handle('set', { routes: [{ provider: 'p1', model: 'm1' }], reasoningEffort: 'high' }, new AbortController().signal, owner)
+  assert.equal(high.ok, true)
+  assert.equal(high.value.reasoningEffort, 'high')
+  assert.equal(writes[0].reasoningEffort, 'high')
+
+  const invalid = await instance.handle('set', { routes: [{ provider: 'p1', model: 'm1' }], reasoningEffort: 'turbo' }, new AbortController().signal, owner)
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.error.message, /reasoningEffort must be one/)
+  assert.equal(writes.length, 1)
 })
 
 test('set rejects invalid payloads and read-only profiles', async () => {

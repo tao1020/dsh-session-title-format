@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'session-title-format'
     const CHANNEL = '/session-title-format'
+    const EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 
     const zh = {
       title: '标题模型',
@@ -33,6 +34,8 @@ window.__ModuleLoader__.load({
       saveError: '保存失败',
       catalogError: '加载模型列表失败',
       currentModel: '使用当前会话模型',
+      reasoningEffort: '推理档位',
+      reasoningEffortHint: '仅在模型支持该档位时生效；模型没有推理元数据时使用 provider 默认。',
     }
 
     const en = {
@@ -60,6 +63,8 @@ window.__ModuleLoader__.load({
       saveError: 'Failed to save',
       catalogError: 'Failed to load the model list',
       currentModel: 'Uses the current session model',
+      reasoningEffort: 'Reasoning effort',
+      reasoningEffortHint: 'Applied only when the model advertises this effort; a model without reasoning metadata keeps the provider default.',
     }
 
     const STYLES = `
@@ -111,6 +116,8 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = useState(false)
       const [saveError, setSaveError] = useState(null)
       const [notice, setNotice] = useState(false)
+      const [savedEffort, setSavedEffort] = useState('off')
+      const [draftEffort, setDraftEffort] = useState('off')
 
       async function load() {
         setPhase('loading')
@@ -130,6 +137,9 @@ window.__ModuleLoader__.load({
           setSaved(routes)
           setDraft(routes.map(route => ({ provider: route.provider, model: route.model })))
           setWritable(Boolean(config?.writable))
+          const effort = typeof config?.reasoningEffort === 'string' ? config.reasoningEffort : 'off'
+          setSavedEffort(effort)
+          setDraftEffort(effort)
           setCatalog(nextCatalog)
           setPhase('ready')
         } catch (err) {
@@ -198,10 +208,13 @@ window.__ModuleLoader__.load({
         setSaveError(null)
         setNotice(false)
         try {
-          const result = await call('set', { routes: draft })
+          const result = await call('set', { routes: draft, reasoningEffort: draftEffort })
           const routes = Array.isArray(result?.routes) ? result.routes : draft
           setSaved(routes.map(route => ({ provider: route.provider, model: route.model })))
           setDraft(routes.map(route => ({ provider: route.provider, model: route.model })))
+          const effort = typeof result?.reasoningEffort === 'string' ? result.reasoningEffort : draftEffort
+          setSavedEffort(effort)
+          setDraftEffort(effort)
           setNotice(true)
         } catch (err) {
           setSaveError(err instanceof Error ? err.message : String(err))
@@ -210,7 +223,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const dirty = JSON.stringify(saved) !== JSON.stringify(draft)
+      const dirty = JSON.stringify(saved) !== JSON.stringify(draft) || savedEffort !== draftEffort
 
       return h(
         'section',
@@ -340,6 +353,23 @@ window.__ModuleLoader__.load({
                               ),
                             ),
                           ),
+                  ),
+                  h(
+                    'div',
+                    { className: 'stf-add' },
+                    h('label', { className: 'stf-add-label', htmlFor: 'stf-reasoning-effort' }, t('reasoningEffort')),
+                    h(
+                      'select',
+                      {
+                        id: 'stf-reasoning-effort',
+                        className: 'stf-select',
+                        value: draftEffort,
+                        disabled: !writable || saving,
+                        onChange: event => { setDraftEffort(event.target.value); setNotice(false) },
+                      },
+                      EFFORTS.map(effort => h('option', { key: effort, value: effort }, effort)),
+                    ),
+                    h('p', { className: 'stf-hint' }, t('reasoningEffortHint')),
                   ),
                   h(
                     'div',

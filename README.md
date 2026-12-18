@@ -49,7 +49,9 @@ Install the directory as a local bundle (`plugin_manager` `install_bundle`, or *
 
 ## Configuration
 
-`targetWords`, `targetCjkCharacters`, `maxInputBytes`, `maxOutputTokens`, and `timeoutMs` live in `cordis.patch.yml`.
+`targetWords`, `targetCjkCharacters`, `maxInputBytes`, `maxOutputTokens`, `timeoutMs`, and `reasoningEffort` live in `cordis.patch.yml`. Defaults: `maxOutputTokens: 512`, `timeoutMs: 15000`, `reasoningEffort: off`.
+
+`reasoningEffort` is one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. It is applied only when the resolved route's model advertises that effort; a model without reasoning metadata keeps the provider default.
 
 **Settings → Title models** configures the model priority list. The picker is populated from the same model catalog as the session model selector. Saved routes are persisted as `routes` in the plugin config:
 
@@ -63,9 +65,9 @@ routes:
 
 The title request tries routes in order. If a route is unavailable, its call fails, it times out, or its output is unusable, the next route is tried automatically. When the list is empty (the default), the title request uses the current session's model route. The legacy single `provider`/`model` configuration pair is still accepted and behaves like a one-entry list; saving from the settings page writes `routes` and removes those two fields.
 
-Each attempted route is logged as a `session/title-llm-request` event. If every route fails, the error names each failed route.
+The title request is logged once per generation as a `session/title-llm-request` event (retries and fallback routes reuse that record instead of duplicating the prompt and input). If every route fails, the error names each failed route, and each failed attempt plus the exhausted summary is appended to `~/.local/state/dsh-session-title-format/failures.log` (bounded, rotates at 256 KB).
 
-Reasoning models may spend the entire small `maxOutputTokens` budget on reasoning and stop before writing a title. When a route ends with `max-tokens`, the plugin retries that same route once with a larger budget (at least 4096 tokens, capped at 8192) before moving to the next route.
+Reasoning models may spend the entire small `maxOutputTokens` budget on reasoning and stop before writing a title. When a route ends with `max-tokens`, the plugin retries that same route once with a larger budget (at least 4096 tokens, capped at 8192) before moving to the next route; the 512 default avoids most first-attempt truncations on reasoning models.
 
 There is **no number registry**: the plugin neither reads nor writes `~/.local/state/dsh-session-title-format/numbers.json`. A file left by an older build is kept untouched; deleting it is unnecessary.
 

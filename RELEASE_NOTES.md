@@ -1,3 +1,12 @@
+# v0.4.0 — Configurable reasoning effort and single title requests
+
+- Add a configurable `reasoningEffort` (default `off`; one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). It is applied only when the route's model advertises that effort; a model without reasoning metadata keeps the provider default. Also selectable in **Settings → Title models**.
+- Raise the default `maxOutputTokens` from 96 to 512 and shorten the default `timeoutMs` from 60000 to 15000, so reasoning models no longer fail once and retry every turn, and a stuck route is abandoned sooner.
+- Log one `session/title-llm-request` per generation instead of one per attempted route; retries and fallbacks reuse the first record. Each failed route and an exhausted-routes summary are appended to `~/.local/state/dsh-session-title-format/failures.log` (rotated at 256 KB).
+- Shorten the title system prompt while keeping its shape and stability rules.
+- Block slow same-project drift: appending details the earliest request does not support no longer rewrites the title step by step.
+- Add regression tests for effort selection, failure logging, single request logging, and slow-drift protection.
+
 # v0.3.0 — Priority title models
 
 - Add a **Title models** settings tab. Pick models from the same catalog as the session model selector; no manual provider or model typing.

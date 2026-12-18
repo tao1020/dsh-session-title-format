@@ -217,3 +217,15 @@ test('a sustained move to another project needs three supporting fresh messages'
     providerId,
   }), true)
 })
+
+test('slowly appending unsupported details inside the same project keeps the main line', () => {
+  const current = snapshot('[global-pins]侧栏与本地搜索优化', [10])
+  const messages = conversation(12, index => (index >= 10 ? `继续补一个筛选功能` : `第${index}轮：继续工作`))
+  assert.equal(shouldKeepCurrentTitle({
+    currentTitle: current,
+    candidate: '[global-pins]侧栏与本地搜索优化并加筛选',
+    messages,
+    mainRequestTexts: mainRequest,
+    providerId,
+  }), true)
+})

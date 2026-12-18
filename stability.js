@@ -17,6 +17,8 @@ export const MIN_SUPPORTING_FRESH_MESSAGES_FOR_SHIFT = 3
 export const SUPPORT_COVERAGE = 0.5
 /** Term overlap at or above this ratio means the task did not really change. */
 const SAME_TASK_OVERLAP = 0.8
+/** A recovery may add only terms the earliest main request actually supports. */
+const ADDED_TERM_COVERAGE = 0.8
 
 const CJK_RUN = /[\u3400-\u9fff]+/gu
 const LATIN_WORD = /[a-z0-9]+/gu
@@ -69,6 +71,34 @@ function isWidening(currentTask, candidateTask) {
   const candidateTerms = extractTerms(candidateTask)
   return taskWidth(candidateTask) > taskWidth(currentTask)
     && candidateTerms.size >= currentTerms.size
+}
+
+/** Whether every term the candidate adds beyond the current task is backed by the main request. */
+function addedTermsSupported(previousTask, candidateTask, mainRequestTexts) {
+  const previousTerms = extractTerms(previousTask)
+  const added = [...extractTerms(candidateTask).filter(term => !previousTerms.has(term))]
+  if (added.length === 0) return true
+  const mainTerms = new Set()
+  for (const text of mainRequestTexts) {
+    for (const term of extractTerms(text)) mainTerms.add(term)
+  }
+  const covered = added.filter(term => mainTerms.has(term)).length
+  return covered / added.length >= ADDED_TERM_COVERAGE
+}
+
+/**
+ * Whether the candidate keeps nearly all of the current task and only appends
+ * details. A genuine recovery replaces a narrower task instead of extending it.
+ */
+function isExtension(previousTask, candidateTask) {
+  const previousTerms = extractTerms(previousTask)
+  const candidateTerms = extractTerms(candidateTask)
+  if (previousTerms.size === 0) return false
+  let shared = 0
+  for (const term of previousTerms) {
+    if (candidateTerms.has(term)) shared += 1
+  }
+  return shared / previousTerms.size >= SAME_TASK_OVERLAP
 }
 
 /** Whether two task wordings describe essentially the same task. */
@@ -151,8 +181,13 @@ export function shouldKeepCurrentTitle({ currentTitle, candidate, messages, main
     // A title the main request does not cover may be pulled back to the main line.
     if (!currentSupported) return false
     // When the main request already covers the current title, only a wider task
-    // is a recovery; narrowing it to a detail mentioned by the request is not.
-    return !isWidening(previous.task, next.task)
+    // whose added terms the earliest request actually supports is a recovery.
+    // Slowly appending each new local detail to the same title is not a recovery.
+    if (!isWidening(previous.task, next.task)) return true
+    // Slowly appending details to the same title is not a recovery when the
+    // earliest request never mentioned those details.
+    if (isExtension(previous.task, next.task) && !addedTermsSupported(previous.task, next.task, mainRequestTexts)) return true
+    return false
   }
 
   // Changing only the project label, while keeping the task, is not a shift.
