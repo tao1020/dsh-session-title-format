@@ -8,6 +8,12 @@ const MAX_TIMER_DELAY_MS = 2147483647
 /** Maximum number of priority model routes a user may configure. */
 export const MAX_MODEL_ROUTES = 20
 
+/** Default reasoning effort when the configuration omits it. */
+export const DEFAULT_REASONING_EFFORT = 'off'
+
+/** Reasoning effort levels a route may be configured with. */
+export const REASONING_EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
 /** Reject a value that is not a positive integer. */
 function assertPositiveInteger(field, value) {
   if (!Number.isInteger(value) || value <= 0) {
@@ -46,8 +52,8 @@ export function normalizeRoutes(raw) {
 
 /**
  * Validate and detach the execution controls of the plugin configuration.
- * @param config - raw Cordis row configuration.
- * @returns the four positive-integer bounds plus the ordered route list.
+ * @param config - raw Cordis plugin configuration.
+ * @returns the four positive-integer bounds, the ordered route list, and the reasoning effort.
  */
 export function resolveExecutionConfig(config) {
   const value = config ?? {}
@@ -66,12 +72,33 @@ export function resolveExecutionConfig(config) {
   if (routes.length === 0 && hasProvider) {
     routes.push({ provider: value.provider.trim(), model: value.model.trim() })
   }
+  const reasoningEffort = value.reasoningEffort === undefined ? DEFAULT_REASONING_EFFORT : value.reasoningEffort
+  if (typeof reasoningEffort !== 'string' || !REASONING_EFFORTS.includes(reasoningEffort)) {
+    throw new Error(`session-title-format: reasoningEffort must be one of ${REASONING_EFFORTS.join(', ')}`)
+  }
   return {
     maxInputBytes: assertPositiveInteger('maxInputBytes', value.maxInputBytes),
     maxOutputTokens: assertPositiveInteger('maxOutputTokens', value.maxOutputTokens),
     timeoutMs,
     routes,
+    reasoningEffort,
   }
+}
+
+/**
+ * Pick the configured reasoning effort only when the route's model advertises it.
+ * A model without reasoning metadata keeps the provider default; a model that
+ * lists efforts without the configured one also keeps its own default rather
+ * than guessing, so a configured `off` never becomes a higher effort.
+ * @param effort - configured effort id.
+ * @param model - model metadata supplied to the LLM prepareCall callback.
+ * @returns the effort id to request, or undefined to keep the provider default.
+ */
+export function selectReasoningEffort(effort, model) {
+  const efforts = model?.reasoning?.efforts
+  if (!Array.isArray(efforts) || efforts.length === 0) return undefined
+  const match = efforts.find(item => item?.id === effort)
+  return match?.id
 }
 
 /** Build one identified user message holding the title input. */
@@ -80,8 +107,8 @@ function userMessage(text) {
     id: randomUUID(),
     role: 'user',
     content: [{ type: 'text', text }],
-    // The Harness session format only admits the built-in title source kind for
-    // session/title-llm-request payloads; anything else makes the log unloadable.
+    // The Harness session format only admits the built-in plugin source kind for
+    // session/title-llm-request payloads; anything else makes the session unloadable.
     source: { kind: 'dsh-session-title-llm' },
   }
 }
@@ -91,7 +118,7 @@ function requestDeadline(signal, timeoutMs) {
   return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
 }
 
-/** Turn one terminal failure chunk into a thrown error. */
+/** Turn one stream failure chunk into a thrown error. */
 function throwOnFailure(finish) {
   if (finish.kind === 'error' || finish.kind === 'aborted') {
     const error = new Error(finish.failure.message)
@@ -142,12 +169,15 @@ export async function assembleChunks(stream, signal = new AbortController().sign
 }
 
 /**
- * Execute one prepared auxiliary title request on the session's own route.
+ * Execute one auxiliary title request on a specific route.
+ * The request event is written only when `prepared.logRequest` is true; retries
+ * and fallback attempts reuse the first event instead of duplicating the full
+ * system prompt and message input in the session log.
  * @param ctx - context exposing the LLM and session services.
  * @param config - validated execution controls.
  * @param request - service-owned session, route, messages, and cancellation.
  * @param titleProvider - registered provider identity recorded with the request.
- * @param prepared - system prompt, framed input, source message seqs, reasoning selector, and optional exact route.
+ * @param prepared - system prompt, framed input, source message seqs, and optional exact route.
  * @returns assembled text blocks, the terminal finish, and the exact route used.
  */
 export async function executeTitleRequest(ctx, config, request, titleProvider, prepared) {
@@ -165,7 +195,7 @@ export async function executeTitleRequest(ctx, config, request, titleProvider, p
   const signal = requestDeadline(request.signal, config.timeoutMs)
   const maxTokens = prepared.maxTokens ?? config.maxOutputTokens
   const call = await ctx.llm.prepareCall({ ...route, maxTokens }, signal, (controls, model) => {
-    const effort = prepared.selectReasoningEffort(model)
+    const effort = selectReasoningEffort(config.reasoningEffort, model)
     return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
   })
   const options = {
@@ -176,15 +206,18 @@ export async function executeTitleRequest(ctx, config, request, titleProvider, p
     purpose: 'session-title',
     signal,
   }
-  request.session.append('session/title-llm-request', {
-    titleProvider,
-    messageSeqs: [...prepared.messageSeqs],
-    route,
-    system: prepared.system,
-    messages,
-    maxTokens,
-    ...call.config.reasoningEffort === undefined ? {} : { reasoningEffort: call.config.reasoningEffort },
-  })
+  if (prepared.logRequest !== false) {
+    request.session.append('session/title-llm-request', {
+      titleProvider,
+      messageSeqs: [...prepared.messageSeqs],
+      route,
+      system: prepared.system,
+      messages,
+      maxTokens,
+      ...call.config.reasoningEffort === undefined ? {} : { reasoningEffort: call.config.reasoningEffort },
+    })
+    prepared.onRequestLogged?.()
+  }
   signal.throwIfAborted()
   const { blocks, finish } = await assembleChunks(call.stream(options), signal)
   return { blocks, finish, model: route }

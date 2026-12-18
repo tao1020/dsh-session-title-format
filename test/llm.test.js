@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assembleChunks, normalizeRoutes, resolveExecutionConfig } from '../llm.js'
+import { assembleChunks, normalizeRoutes, resolveExecutionConfig, selectReasoningEffort } from '../llm.js'
 
 async function* chunks(...items) {
   for (const item of items) yield item
@@ -50,11 +50,17 @@ test('execution config rejects missing, non-positive, and unpaired values', () =
   assert.throws(() => resolveExecutionConfig({ ...base, timeoutMs: undefined }), /timeoutMs must be a positive integer/)
   assert.throws(() => resolveExecutionConfig({ ...base, maxOutputTokens: 0 }), /maxOutputTokens must be a positive integer/)
   assert.throws(() => resolveExecutionConfig({ ...base, provider: 'p' }), /provider and model must be supplied together/)
-  assert.deepEqual(resolveExecutionConfig(base), { ...base, routes: [] })
+  assert.deepEqual(resolveExecutionConfig(base), { ...base, routes: [], reasoningEffort: 'off' })
   assert.deepEqual(
     resolveExecutionConfig({ ...base, provider: 'p', model: 'm' }),
-    { ...base, routes: [{ provider: 'p', model: 'm' }] },
+    { ...base, routes: [{ provider: 'p', model: 'm' }], reasoningEffort: 'off' },
   )
+  assert.equal(resolveExecutionConfig({ ...base, reasoningEffort: 'high' }).reasoningEffort, 'high')
+  assert.throws(() => resolveExecutionConfig({ ...base, reasoningEffort: 'turbo' }), /reasoningEffort must be one/)
+  assert.equal(selectReasoningEffort('off', { reasoning: { efforts: [{ id: 'off' }, { id: 'high' }] } }), 'off')
+  assert.equal(selectReasoningEffort('high', { reasoning: { efforts: [{ id: 'off' }, { id: 'high' }] } }), 'high')
+  assert.equal(selectReasoningEffort('high', { reasoning: { efforts: [{ id: 'off' }, { id: 'low' }] } }), undefined)
+  assert.equal(selectReasoningEffort('off', {}), undefined)
 })
 
 test('routes normalize to trimmed copies in priority order', () => {

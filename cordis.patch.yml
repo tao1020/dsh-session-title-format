@@ -9,5 +9,6 @@
         targetWords: 6
         targetCjkCharacters: 14
         maxInputBytes: 4096
-        maxOutputTokens: 96
-        timeoutMs: 60000
+        maxOutputTokens: 512
+        timeoutMs: 15000
+        reasoningEffort: off

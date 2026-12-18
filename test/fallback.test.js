@@ -106,7 +106,9 @@ test('a failing priority route falls back to the next configured model', async (
   assert.deepEqual(result.model, routes[1])
   assert.deepEqual(calls.map(call => `${call.provider}/${call.model}`), ['primary/model-one', 'fallback/model-two'])
   const requests = events.filter(event => event.type === 'session/title-llm-request')
-  assert.deepEqual(requests.map(event => event.data.route), routes)
+  // The request is logged once; retries and fallback attempts reuse that record.
+  assert.deepEqual(requests.map(event => event.data.route), [routes[0]])
+  assert.deepEqual(calls.map(call => `${call.provider}/${call.model}`), ['primary/model-one', 'fallback/model-two'])
 })
 
 test('a route whose title output is unusable falls back as well', async () => {
@@ -192,7 +194,7 @@ test('invalid configured routes fail at apply time', async () => {
 
 test('a max-tokens truncation retries the same route with a larger output budget', async () => {
   let primaryCalls = 0
-  const { provider, calls } = await loadScriptedPlugin(
+  const { provider, calls, events } = await loadScriptedPlugin(
     (providerName) => {
       if (providerName !== 'primary') return '[cdc]不应回退'
       primaryCalls += 1
@@ -207,4 +209,23 @@ test('a max-tokens truncation retries the same route with a larger output budget
     'primary/model-one:96',
     'primary/model-one:4096',
   ])
+  const requests = events.filter(event => event.type === 'session/title-llm-request')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].data.maxTokens, 96)
+})
+
+test('exhausted routes append a bounded failure record to the local state log', async () => {
+  const { provider, events } = await loadScriptedPlugin(() => ({ fail: 'upstream down' }), {
+    ...baseConfig,
+    routes,
+  })
+  await assert.rejects(() => provider.generate(request(['测试 changefeed 同步'])))
+  const { readFileSync } = await import('node:fs')
+  const path = join(process.env.HOME, '.local', 'state', 'dsh-session-title-format', 'failures.log')
+  const lines = readFileSync(path, 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(lines.some(entry => entry.event === 'route-failed' && entry.provider === 'primary' && /upstream down/.test(entry.message)))
+  const summary = lines.find(entry => entry.event === 'all-routes-failed')
+  assert.ok(summary)
+  assert.deepEqual(summary.attempts, ['primary/model-one', 'fallback/model-two'])
+  assert.ok(events.some(event => event.type === 'session/title-llm-request'))
 })
