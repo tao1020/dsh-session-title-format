@@ -1,9 +1,12 @@
 {
   "name": "@local/session-title-format",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Name conversations by their project and main goal as [<project>]<task>, without numbering.",
   "type": "module",
+  "engines": {
+    "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

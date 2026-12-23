@@ -1,3 +1,8 @@
+# v0.4.1 — DSH 0.4 compatibility
+
+- Declare support for DeepSeek Harness 0.4.0-alpha.1 by extending `engines.dsh` to `^0.3.0-rc.4 || ^0.4.0-alpha.1`.
+- No runtime code changes; all 83 automated tests pass against the installed DSH 0.4.0-alpha.1 host packages.
+
 # v0.4.0 — Configurable reasoning effort and single title requests
 
 - Add a configurable `reasoningEffort` (default `off`; one of `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). It is applied only when the route's model advertises that effort; a model without reasoning metadata keeps the provider default. Also selectable in **Settings → Title models**.
