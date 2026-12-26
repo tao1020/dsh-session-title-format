@@ -10,6 +10,7 @@
  */
 
 import { PLACEHOLDER_COMPONENT, parseTitleParts } from './format.js'
+import { boundedText } from './privacy.js'
 
 /** A move to another project needs this many new messages that support the new task. */
 export const MIN_SUPPORTING_FRESH_MESSAGES_FOR_SHIFT = 3
@@ -32,7 +33,7 @@ const LATIN_WORD = /[a-z0-9]+/gu
  */
 export function extractTerms(text) {
   const terms = new Set()
-  const lower = String(text ?? '').toLowerCase()
+  const lower = boundedText(text).toLowerCase()
   for (const run of lower.match(CJK_RUN) ?? []) {
     const chars = Array.from(run)
     if (chars.length === 1) {
@@ -76,7 +77,7 @@ function isWidening(currentTask, candidateTask) {
 /** Whether every term the candidate adds beyond the current task is backed by the main request. */
 function addedTermsSupported(previousTask, candidateTask, mainRequestTexts) {
   const previousTerms = extractTerms(previousTask)
-  const added = [...extractTerms(candidateTask).filter(term => !previousTerms.has(term))]
+  const added = [...extractTerms(candidateTask)].filter(term => !previousTerms.has(term))
   if (added.length === 0) return true
   const mainTerms = new Set()
   for (const text of mainRequestTexts) {
@@ -129,9 +130,14 @@ export function mainRequestSupports(task, mainRequestTexts) {
  */
 export function freshMessages(messages, currentTitle) {
   const seqs = currentTitle?.messageSeqs ?? []
-  if (seqs.length === 0) return [...messages]
-  const watermark = Math.max(...seqs)
-  return messages.filter(message => message.seq > watermark)
+  let watermark = -1
+  for (const seq of seqs) if (Number.isSafeInteger(seq) && seq > watermark) watermark = seq
+  const seen = new Set()
+  return messages.filter(({ seq }) => {
+    if (!Number.isSafeInteger(seq) || seq <= watermark || seen.has(seq)) return false
+    seen.add(seq)
+    return true
+  })
 }
 
 /**

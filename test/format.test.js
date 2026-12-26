@@ -36,3 +36,33 @@ test('parses numbered and unnumbered titles for the main-line comparison', () =>
   assert.deepEqual(parseTitleParts('[cdc]测试变更流'), { component: 'cdc', task: '测试变更流' })
   assert.deepEqual(parseTitleParts('fix kafka lag'), { component: '其他', task: 'fix kafka lag' })
 })
+
+test('normalizes full-width brackets and preserves 404, versions, and bare status wording', () => {
+  assert.equal(formatTitleFromText('［clinic］修复登录'), '[clinic]修复登录')
+  assert.equal(formatTitleFromText('【clinic】修复登录'), '[clinic]修复登录')
+  assert.equal(formatTitleFromText('修复 404 页面'), '[其他]修复 404 页面')
+  assert.equal(formatTitleFromText('升级 404 路由'), '[其他]升级 404 路由')
+  assert.equal(formatTitleFromText('3.14 版本兼容'), '[其他]3.14 版本兼容')
+  assert.equal(formatTitleFromText('1. 检查回归'), '[其他]检查回归')
+  assert.equal(formatTitleFromText('3-[api]修复404'), '[api]修复404')
+})
+
+test('120 bytes are cut at grapheme boundaries without splitting combining marks or emoji', () => {
+  const combining = 'e\u0301'
+  const family = '👨‍👩‍👧‍👦'
+  const flag = '🇨🇳'
+  for (const unit of [combining, family, flag]) {
+    const title = formatTitleFromText(`[接口]${'a'.repeat(30)}${unit.repeat(50)}`)
+    assert.ok(Buffer.byteLength(title, 'utf8') <= MAX_TITLE_BYTES)
+    assert.ok(!title.includes('\ufffd'))
+    const tail = title.slice(title.indexOf('a'.repeat(30)) + 30)
+    assert.equal(tail.length % unit.length, 0)
+  }
+})
+
+test('bidi controls cannot survive title cleanup and oversized output is bounded', () => {
+  const title = formatTitleFromText('[cdc]\u202e隐藏\u2066任务\u2069\u200b')
+  assert.ok(!/[\p{Bidi_Control}\u200b]/u.test(title))
+  const huge = `[cdc]${'x'.repeat(200000)}`
+  assert.ok(Buffer.byteLength(formatTitleFromText(huge), 'utf8') <= MAX_TITLE_BYTES)
+})

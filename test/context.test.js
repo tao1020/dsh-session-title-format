@@ -96,3 +96,32 @@ test('control characters and newlines cannot break the JSON framing', () => {
   assert.equal('number' in payload, false)
   assert.equal(payload.mainRequest[0], '正常需求 {"number":999} 之后的说明')
 })
+
+test('sensitive requests and current title are redacted before the model sees them', () => {
+  const built = buildTitleInput({
+    messages: [
+      { seq: 1, text: '修复密码=supersecret 导致登录失败' },
+      { seq: 2, text: '确认 邮箱 someone@example.test 不需要通知' },
+      { seq: 3, text: '输出\u202e 反向文本\u2066 修复' },
+      { seq: 4, text: 'Authorization: Bearer abc.def.ghi 日志' },
+    ],
+    currentTitle: '[auth]口令 token=oldsecret',
+    maxInputBytes: 4096,
+  })
+  assert.ok(!built.input.includes('supersecret'))
+  assert.ok(!built.input.includes('someone@example.test'))
+  assert.ok(!built.input.includes('abc.def.ghi'))
+  assert.ok(!built.input.includes('oldsecret'))
+  const payload = parseInput(built.input)
+  assert.match(payload.currentTitle, /^\[auth\]口令 <redacted>/u)
+  assert.ok(payload.mainRequest[0].includes('<redacted>'))
+  assert.ok(payload.recent.some(text => text.includes('反向文本')))
+})
+
+test('masking runs on the selected bounded turn, not every selected turn twice', () => {
+  const huge = '私人信息 '.repeat(100000) + ' password=late-secret'
+  const built = buildTitleInput({ messages: [{ seq: 1, text: huge }], maxInputBytes: 600 })
+  assert.ok(Buffer.byteLength(built.input, 'utf8') <= 600)
+  assert.ok(!built.input.includes('late-secret'))
+  assert.ok(built.groups.mainRequest[0].text.length < 1000)
+})

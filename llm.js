@@ -1,6 +1,7 @@
 /** One auxiliary model call for a session title, without depending on bundled packages. */
 
 import { randomUUID } from 'node:crypto'
+import { redact, unsafeTitle } from './privacy.js'
 
 /** Largest delay `setTimeout` accepts; larger values fire immediately. */
 const MAX_TIMER_DELAY_MS = 2147483647
@@ -44,7 +45,7 @@ export function normalizeRoutes(raw) {
       throw new Error(`session-title-format: routes[${index}] requires non-empty provider and model strings`)
     }
     const key = `${provider}\u0000${model}`
-    if (seen.has(key)) throw new Error(`session-title-format: duplicate route ${provider}/${model}`)
+    if (seen.has(key)) throw new Error(`session-title-format: duplicate route ${redact(`${provider}/${model}`)}`)
     seen.add(key)
     return { provider, model }
   })
@@ -113,9 +114,22 @@ function userMessage(text) {
   }
 }
 
-/** Combine the caller's cancellation with this request's own time budget. */
-function requestDeadline(signal, timeoutMs) {
-  return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+/** A provider may ignore cancellation, including inside iterator.return(). */
+async function withDeadline(parent, timeoutMs, run) {
+  parent.throwIfAborted()
+  const controller = new AbortController()
+  const signal = AbortSignal.any([parent, controller.signal])
+  const timer = setTimeout(() => controller.abort(new Error('session-title-format: title request timed out')), timeoutMs)
+  const { promise, reject } = Promise.withResolvers()
+  const abort = () => reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await Promise.race([promise, run(signal)])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+    controller.abort()
+  }
 }
 
 /** Turn one stream failure chunk into a thrown error. */
@@ -132,8 +146,20 @@ export async function assembleChunks(stream, signal = new AbortController().sign
   const partials = new Map()
   const order = []
   let finish
+  let remaining = 16384
+  let bytes = 0
   for await (const chunk of stream) {
     signal.throwIfAborted()
+    if (--remaining < 0) throw new Error('session-title-format: too many stream chunks')
+    if (chunk.type === 'tool-call-delta' || chunk.blockType?.startsWith('tool-') || chunk.block?.type?.startsWith('tool-') || chunk.reason?.kind === 'tool-calls') {
+      throw new Error('session-title-format: tool calls are not allowed')
+    }
+    if (chunk.type === 'text-delta' || chunk.block?.type === 'text') {
+      const text = chunk.type === 'text-delta' ? chunk.text : chunk.block.text
+      if (typeof text !== 'string' || text.length > 16384 || (bytes += Buffer.byteLength(text)) > 16384) {
+        throw new Error('session-title-format: title text exceeds stream limit')
+      }
+    }
     switch (chunk.type) {
       case 'block-start': {
         if (!partials.has(chunk.index)) {
@@ -152,12 +178,21 @@ export async function assembleChunks(stream, signal = new AbortController().sign
         if (partial.blockType === 'text') partial.text += chunk.text
         break
       }
+      case 'block-end': {
+        if (chunk.block.type !== 'text') break
+        const partial = partials.get(chunk.index)
+        if (!partial) order.push(chunk.index)
+        if (partial?.text && partial.text !== chunk.block.text) throw new Error('session-title-format: inconsistent text block')
+        partials.set(chunk.index, { blockType: 'text', text: chunk.block.text })
+        break
+      }
       case 'finish': {
         finish = chunk.reason
         break
       }
       default: break
     }
+    if (finish) break
   }
   if (finish === undefined) throw new Error('session-title-format: title stream ended without a finish reason')
   throwOnFailure(finish)
@@ -187,17 +222,27 @@ export async function executeTitleRequest(ctx, config, request, titleProvider, p
   if (inputBytes > config.maxInputBytes) {
     throw new Error(`session-title-format: input is ${inputBytes} bytes, exceeding maxInputBytes ${config.maxInputBytes}`)
   }
-  const route = prepared.route ?? request.route
-  if (route === undefined) {
+  const source = prepared.route ?? request.route
+  if (source === undefined) {
     throw new Error('session-title-format: no model route is available; choose a model in settings or use a session with a selected model')
   }
+  // The session route can carry host-only metadata. Persist only the exact model identity.
+  const [route] = normalizeRoutes([source])
+  if (unsafeTitle(route.provider) || unsafeTitle(route.model)) {
+    throw new Error('session-title-format: sensitive or oversized model identity')
+  }
   const messages = [userMessage(prepared.input)]
-  const signal = requestDeadline(request.signal, config.timeoutMs)
+  return withDeadline(request.signal, config.timeoutMs, signal =>
+    runCall(ctx, config, request, titleProvider, prepared, route, messages, signal))
+}
+
+async function runCall(ctx, config, request, titleProvider, prepared, route, messages, signal) {
   const maxTokens = prepared.maxTokens ?? config.maxOutputTokens
   const call = await ctx.llm.prepareCall({ ...route, maxTokens }, signal, (controls, model) => {
     const effort = selectReasoningEffort(config.reasoningEffort, model)
     return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
   })
+  signal.throwIfAborted()
   const options = {
     ...call.config,
     messages,

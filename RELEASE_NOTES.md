@@ -1,3 +1,13 @@
+# Unreleased — Privacy and bounded-I/O hardening (on v0.4.1)
+
+- Redact selected model input, request events, current automatic titles, and failure logs within a fixed bound; reject sensitive or oversized model titles and try the next route. Manual titles stay untouched.
+- Keep failure logs at mode `0600`, redact fields, and refuse symlinks and multiply linked files.
+- Remove bidi controls, normalize full-width brackets, preserve plain `404`/version text, and cut the 120-byte title ceiling at grapheme boundaries.
+- Fix main-line term support filtering, remove spread-based `Math.max` over long watermark lists, and deduplicate fresh sequence numbers.
+- Enforce a hard deadline across `prepareCall`, stream reads, and stream cleanup; reject tool calls, excessive chunks, and oversized text; a late answer cannot overwrite fallback.
+- Settings reject missing routes, preserve omitted reasoning effort, serialize saves, reject stale/aborted saves, and update live route state. The page adds filtering, pin-to-top, undo, and locks all mutation controls for read-only profiles and pending saves.
+- Verified against installed DSH 0.4.0-alpha.2 API without changing the supported engine range or profile.
+
 # v0.4.1 — DSH 0.4 compatibility
 
 - Declare support for DeepSeek Harness 0.4.0-alpha.1 by extending `engines.dsh` to `^0.3.0-rc.4 || ^0.4.0-alpha.1`.

@@ -4,8 +4,9 @@ import { executeTitleRequest, resolveExecutionConfig } from './llm.js'
 import { formatTitleFromText } from './format.js'
 import { buildTitleInput } from './context.js'
 import { shouldKeepCurrentTitle } from './stability.js'
-import { createSettingsController, SETTINGS_CHANNEL } from './settings.js'
+import { checkSnapshot, createSettingsController, SETTINGS_CHANNEL } from './settings.js'
 import { logTitleFailure } from './failure-log.js'
+import { redact, unsafeTitle } from './privacy.js'
 
 export const name = 'session-title-format'
 export const inject = ['llm', 'sessionTitle']
@@ -80,13 +81,13 @@ export function apply(ctx, config) {
     id: titleProvider,
     automatic: 'all-prompts',
     async generate(request) {
-      const messageSeqs = request.messages.map(message => message.seq)
-      if (messageSeqs.length === 0) throw new Error('session-title-format: at least one source message is required')
-      const current = request.currentTitle
+      if (request.messages.length === 0) throw new Error('session-title-format: at least one source message is required')
+      let current = request.currentTitle
       // An explicit user rename pins the title; never let this provider rewrite it.
       if (current?.source.kind === 'user') {
-        return { title: current.title, messageSeqs: messageSeqs.slice(-1) }
+        return { title: current.title, messageSeqs: [request.messages.at(-1).seq] }
       }
+      if (current && unsafeTitle(current.title)) current = undefined
       const context = buildTitleInput({
         messages: request.messages,
         currentTitle: current?.title,
@@ -98,7 +99,7 @@ export function apply(ctx, config) {
       let logged = false
       const sessionId = request.session.id
       for (const route of routes) {
-        const label = route === undefined ? 'session route' : `${route.provider}/${route.model}`
+        const label = route === undefined ? 'session route' : redact(`${route.provider}/${route.model}`).slice(0, 256)
         let maxTokens = resolved.maxOutputTokens
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (request.signal?.aborted) throw new Error('session-title-format: title request aborted')
@@ -112,7 +113,10 @@ export function apply(ctx, config) {
               logRequest: !logged,
               onRequestLogged: () => { logged = true },
             })
-            const proposed = formatTitleFromText(textFromResponse(response))
+            const raw = textFromResponse(response)
+            if (unsafeTitle(raw)) throw new Error('session-title-format: sensitive or oversized title output')
+            const proposed = formatTitleFromText(raw)
+            if (proposed && unsafeTitle(proposed)) throw new Error('session-title-format: unsafe formatted title')
             if (proposed === undefined) throw new Error('session-title-format: title output contained no usable words')
             const keep = shouldKeepCurrentTitle({
               currentTitle: current,
@@ -136,7 +140,7 @@ export function apply(ctx, config) {
             }
             return { title: proposed, messageSeqs: context.messageSeqs, model: response.model }
           } catch (error) {
-            if (request.signal?.aborted) throw error
+            if (request.signal?.aborted) throw new Error('session-title-format: title request aborted')
             const canRetryWithMoreTokens = error?.code === 'TITLE_MAX_TOKENS'
               && attempt === 0
               && maxTokens < 4096
@@ -144,7 +148,7 @@ export function apply(ctx, config) {
               maxTokens = Math.min(Math.max(maxTokens * 4, 4096), 8192)
               continue
             }
-            const message = error instanceof Error ? error.message : String(error)
+            const message = redact(error instanceof Error ? error.message : error).slice(0, 500)
             const code = typeof error?.code === 'string' ? error.code : undefined
             failures.push(`${label}: ${message}`)
             ctx.logger?.warn?.(`session-title-format: title route ${label} failed: ${message}`)
@@ -190,9 +194,18 @@ function registerSettingsRpc(ctx, resolved) {
       readRoutes: () => resolved.routes,
       readReasoningEffort: () => resolved.reasoningEffort,
       writable,
-      writeRoutes: async (routes, reasoningEffort) => {
+      writeRoutes: async (routes, reasoningEffort, expected, signal) => {
         if (!entry || !editor) throw new Error('Title model settings cannot be saved in this profile')
         await editor.edit(entry, current => {
+          // The editor may have queued this change behind a save from another window.
+          signal?.throwIfAborted()
+          if (expected !== undefined) {
+            const actual = resolveExecutionConfig({
+              maxInputBytes: resolved.maxInputBytes, maxOutputTokens: resolved.maxOutputTokens,
+              timeoutMs: resolved.timeoutMs, ...current,
+            })
+            checkSnapshot(expected, actual.routes, actual.reasoningEffort)
+          }
           const next = {
             ...(current ?? {}),
             routes: routes.map(route => ({ provider: route.provider, model: route.model })),
@@ -203,6 +216,8 @@ function registerSettingsRpc(ctx, resolved) {
           delete next.model
           return next
         })
+        resolved.routes = routes.map(route => ({ ...route }))
+        resolved.reasoningEffort = reasoningEffort
       },
     })
     const rpcContext = typeof uiCtx.extend === 'function'

@@ -15,6 +15,13 @@ window.__ModuleLoader__.load({
       priority: '优先级',
       empty: '尚未配置模型，当前使用会话所选的模型生成标题。',
       addModel: '添加模型',
+      filter: '按提供商、模型名称或 ID 筛选',
+      noMatch: '没有匹配的可添加模型，请换个关键词。',
+      limit: '最多添加 20 个模型。请先移除一个再添加。',
+      first: '置顶',
+      undo: '撤销未保存的修改',
+      dirty: '有未保存的修改',
+      reload: '放弃修改并重新加载',
       selectPlaceholder: '选择一个模型…',
       noModels: '没有可选模型，请先在「模型」设置中配置模型提供商。',
       noMoreModels: '所有可选模型都已添加。',
@@ -32,6 +39,7 @@ window.__ModuleLoader__.load({
       retry: '重试',
       loadError: '加载设置失败',
       saveError: '保存失败',
+      unconfirmed: '没有收到匹配的保存结果。草稿已保留，请重新加载后核对。',
       catalogError: '加载模型列表失败',
       currentModel: '使用当前会话模型',
       reasoningEffort: '推理档位',
@@ -44,6 +52,13 @@ window.__ModuleLoader__.load({
       priority: 'Priority',
       empty: 'No models configured. Titles currently use the model selected by each session.',
       addModel: 'Add model',
+      filter: 'Filter by provider, model name or ID',
+      noMatch: 'No available models match. Try a different search.',
+      limit: 'Limit of 20 models reached. Remove one to add another.',
+      first: 'Move to top',
+      undo: 'Discard changes',
+      dirty: 'Unsaved changes',
+      reload: 'Discard changes and reload',
       selectPlaceholder: 'Select a model…',
       noModels: 'No models are available. Configure a model provider in Models settings first.',
       noMoreModels: 'All available models are already added.',
@@ -61,6 +76,7 @@ window.__ModuleLoader__.load({
       retry: 'Retry',
       loadError: 'Failed to load settings',
       saveError: 'Failed to save',
+      unconfirmed: 'The save response did not match. Your draft is preserved. Reload to verify.',
       catalogError: 'Failed to load the model list',
       currentModel: 'Uses the current session model',
       reasoningEffort: 'Reasoning effort',
@@ -74,7 +90,8 @@ window.__ModuleLoader__.load({
 .stf-card{border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);padding:16px;margin-bottom:14px}
 .stf-card h3{margin:0 0 10px;font-size:14px;font-weight:600}
 .stf-muted{color:var(--dsw-alias-label-secondary);margin:0}
-.stf-rows{display:flex;flex-direction:column}
+.stf-rows{padding:0;margin:0;list-style:none}
+.stf-row:first-child .stf-priority{color:var(--dsw-alias-brand-primary);font-weight:650}
 .stf-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--dsw-alias-border-l1)}
 .stf-row:last-child{border-bottom:none}
 .stf-priority{flex:none;min-width:80px;color:var(--dsw-alias-label-secondary);font-size:12px}
@@ -82,10 +99,14 @@ window.__ModuleLoader__.load({
 .stf-model{overflow-wrap:anywhere}
 .stf-provider{color:var(--dsw-alias-label-secondary);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
 .stf-badge{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;border:1px solid var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-state-warn-primary);font-size:12px;vertical-align:middle}
-.stf-row-actions{display:flex;gap:6px;flex:none}
+.stf-row-actions{display:flex;gap:6px;flex-wrap:wrap;max-width:100%}
 .stf-add{display:flex;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap}
 .stf-add-label{font-weight:500}
-.stf-select{min-width:260px;flex:1;padding:7px 9px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit}
+.stf-select{box-sizing:border-box;min-width:0;max-width:100%;flex:1 1 16rem;padding:7px 9px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit}
+.stf-page{container-type:inline-size}
+.stf-page :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:3px}
+@container (max-width:32rem){.stf-row{flex-wrap:wrap}.stf-row-actions{flex-basis:100%}}
+@media (pointer:coarse){.stf-page :is(button,select,input){min-block-size:48px;min-inline-size:48px;font-size:1rem}}
 .stf-btn{padding:6px 12px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer}
 .stf-btn:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}
 .stf-btn:disabled{opacity:.5;cursor:not-allowed}
@@ -112,7 +133,7 @@ window.__ModuleLoader__.load({
       const [saved, setSaved] = useState([])
       const [draft, setDraft] = useState([])
       const [writable, setWritable] = useState(false)
-      const [pick, setPick] = useState('')
+      const [query, setQuery] = useState('')
       const [saving, setSaving] = useState(false)
       const [saveError, setSaveError] = useState(null)
       const [notice, setNotice] = useState(false)
@@ -133,7 +154,8 @@ window.__ModuleLoader__.load({
               return null
             }),
           ])
-          const routes = Array.isArray(config?.routes) ? config.routes : []
+          if (!Array.isArray(config?.routes)) throw new Error(t('loadError'))
+          const routes = config.routes
           setSaved(routes)
           setDraft(routes.map(route => ({ provider: route.provider, model: route.model })))
           setWritable(Boolean(config?.writable))
@@ -152,13 +174,19 @@ window.__ModuleLoader__.load({
         void load()
       }, [])
 
+      const locked = !writable || saving
+      const full = draft.length >= 20
+      const terms = query.trim().toLowerCase().split(/\s+/u)
       const groups = Array.isArray(catalog?.groups) ? catalog.groups : []
       const used = new Set(draft.map(route => `${route.provider}\u0000${route.model}`))
       const selectableGroups = groups
         .map(group => ({
           id: group.id,
           name: group.name || group.id,
-          models: (Array.isArray(group.models) ? group.models : []).filter(model => !used.has(`${group.id}\u0000${model.id}`)),
+          models: (Array.isArray(group.models) ? group.models : []).filter(model => {
+            const text = [group.id, group.name, model.id, model.name].join(' ').toLowerCase()
+            return !used.has(`${group.id}\u0000${model.id}`) && terms.every(term => text.includes(term))
+          }),
         }))
         .filter(group => group.models.length > 0)
 
@@ -187,8 +215,7 @@ window.__ModuleLoader__.load({
       }
 
       function addPicked(value) {
-        setPick('')
-        if (!value) return
+        if (!value || locked || full) return
         let pair
         try {
           pair = JSON.parse(value)
@@ -204,17 +231,20 @@ window.__ModuleLoader__.load({
       }
 
       async function save() {
+        if (locked || !dirty) return
         setSaving(true)
         setSaveError(null)
         setNotice(false)
         try {
-          const result = await call('set', { routes: draft, reasoningEffort: draftEffort })
-          const routes = Array.isArray(result?.routes) ? result.routes : draft
-          setSaved(routes.map(route => ({ provider: route.provider, model: route.model })))
-          setDraft(routes.map(route => ({ provider: route.provider, model: route.model })))
-          const effort = typeof result?.reasoningEffort === 'string' ? result.reasoningEffort : draftEffort
-          setSavedEffort(effort)
-          setDraftEffort(effort)
+          const expected = JSON.stringify([saved.map(({ provider, model }) => [provider, model]), savedEffort])
+          const result = await call('set', { routes: draft, reasoningEffort: draftEffort, expected })
+          if (result?.reasoningEffort !== draftEffort || !Array.isArray(result.routes) ||
+            result.routes.length !== draft.length || draft.some(({ provider, model }, index) =>
+              result.routes[index]?.provider !== provider || result.routes[index]?.model !== model)) {
+            throw new Error(t('unconfirmed'))
+          }
+          setSaved(draft)
+          setSavedEffort(draftEffort)
           setNotice(true)
         } catch (err) {
           setSaveError(err instanceof Error ? err.message : String(err))
@@ -254,16 +284,16 @@ window.__ModuleLoader__.load({
                 h(
                   'div',
                   { className: 'stf-card' },
-                  h('h3', null, t('priority')),
+                  h('h3', null, `${t('priority')} · ${draft.length}/20`),
                   draft.length === 0
                     ? h('p', { className: 'stf-muted' }, t('empty'))
                     : h(
-                        'div',
-                        { className: 'stf-rows' },
+                        'ol',
+                        { className: 'stf-rows', role: 'list' },
                         draft.map((route, index) => {
                           const info = describeRoute(route)
                           return h(
-                            'div',
+                            'li',
                             { key: `${route.provider}\u0000${route.model}`, className: 'stf-row' },
                             h('div', { className: 'stf-priority' }, `${t('priority')} ${index + 1}`),
                             h(
@@ -273,7 +303,7 @@ window.__ModuleLoader__.load({
                                 'div',
                                 { className: 'stf-model' },
                                 info.modelName,
-                                info.available
+                                info.available || catalogError
                                   ? null
                                   : h('span', { className: 'stf-badge' }, t('unavailable')),
                               ),
@@ -282,14 +312,19 @@ window.__ModuleLoader__.load({
                             h(
                               'div',
                               { className: 'stf-row-actions' },
+                              h('button', {
+                                type: 'button', className: 'stf-btn small', disabled: locked || index === 0,
+                                'aria-label': `${t('first')} ${route.provider}/${route.model}`,
+                                onClick: () => move(index, -index),
+                              }, t('first')),
                               h(
                                 'button',
                                 {
                                   type: 'button',
                                   className: 'stf-btn small',
-                                  'aria-label': t('moveUp'),
+                                  'aria-label': `${t('moveUp')} ${route.provider}/${route.model}`,
                                   title: t('moveUp'),
-                                  disabled: index === 0,
+                                  disabled: locked || index === 0,
                                   onClick: () => move(index, -1),
                                 },
                                 '↑',
@@ -299,9 +334,9 @@ window.__ModuleLoader__.load({
                                 {
                                   type: 'button',
                                   className: 'stf-btn small',
-                                  'aria-label': t('moveDown'),
+                                  'aria-label': `${t('moveDown')} ${route.provider}/${route.model}`,
                                   title: t('moveDown'),
-                                  disabled: index === draft.length - 1,
+                                  disabled: locked || index === draft.length - 1,
                                   onClick: () => move(index, 1),
                                 },
                                 '↓',
@@ -311,7 +346,8 @@ window.__ModuleLoader__.load({
                                 {
                                   type: 'button',
                                   className: 'stf-btn small',
-                                  'aria-label': t('remove'),
+                                  'aria-label': `${t('remove')} ${route.provider}/${route.model}`,
+                                  disabled: locked,
                                   title: t('remove'),
                                   onClick: () => removeAt(index),
                                 },
@@ -321,20 +357,28 @@ window.__ModuleLoader__.load({
                           )
                         }),
                       ),
-                  h(
+                  groups.length > 0 && !full && h('search', { className: 'stf-add' },
+                    h('label', { htmlFor: 'stf-search' }, t('filter')),
+                    h('input', {
+                      id: 'stf-search', type: 'search', className: 'stf-select', value: query,
+                      autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'none', spellCheck: false,
+                      disabled: locked, maxLength: 128, onChange: event => setQuery(event.target.value),
+                    }),
+                  ),
+                  !catalogError && h(
                     'div',
                     { className: 'stf-add' },
-                    h('label', { className: 'stf-add-label', htmlFor: 'stf-add-model' }, t('addModel')),
-                    groups.length === 0
+                    !full && selectableGroups.length > 0 && h('label', { className: 'stf-add-label', htmlFor: 'stf-add-model' }, t('addModel')),
+                    full ? h('p', { className: 'stf-muted' }, t('limit')) : groups.length === 0
                       ? h('p', { className: 'stf-muted' }, t('noModels'))
                       : selectableGroups.length === 0
-                        ? h('p', { className: 'stf-muted' }, t('noMoreModels'))
+                        ? h('p', { className: 'stf-muted', role: 'status' }, t(query.trim() ? 'noMatch' : 'noMoreModels'))
                         : h(
                             'select',
                             {
                               id: 'stf-add-model',
                               className: 'stf-select',
-                              value: pick,
+                              value: '',
                               disabled: !writable || saving,
                               onChange: event => addPicked(event.target.value),
                             },
@@ -362,6 +406,7 @@ window.__ModuleLoader__.load({
                       'select',
                       {
                         id: 'stf-reasoning-effort',
+                        'aria-describedby': 'stf-effort-hint',
                         className: 'stf-select',
                         value: draftEffort,
                         disabled: !writable || saving,
@@ -369,7 +414,7 @@ window.__ModuleLoader__.load({
                       },
                       EFFORTS.map(effort => h('option', { key: effort, value: effort }, effort)),
                     ),
-                    h('p', { className: 'stf-hint' }, t('reasoningEffortHint')),
+                    h('p', { className: 'stf-hint', id: 'stf-effort-hint' }, t('reasoningEffortHint')),
                   ),
                   h(
                     'div',
@@ -388,6 +433,15 @@ window.__ModuleLoader__.load({
                       },
                       t('reset'),
                     ),
+                    h('button', {
+                      type: 'button', className: 'stf-btn', disabled: locked || !dirty,
+                      onClick: () => {
+                        setDraft(saved)
+                        setDraftEffort(savedEffort)
+                        setNotice(false)
+                        setSaveError(null)
+                      },
+                    }, t('undo')),
                     h(
                       'button',
                       {
@@ -398,10 +452,12 @@ window.__ModuleLoader__.load({
                       },
                       saving ? t('saving') : t('save'),
                     ),
+                    dirty && !saving && h('span', { className: 'stf-muted', role: 'status' }, t('dirty')),
                   ),
                   h('p', { className: 'stf-hint' }, t('resetHint')),
                 ),
                 saveError ? h('p', { role: 'alert', className: 'stf-error' }, `${t('saveError')}: ${saveError}`) : null,
+                saveError && h('button', { type: 'button', className: 'stf-btn', disabled: locked, onClick: () => void load() }, t('reload')),
                 notice ? h('p', { role: 'status', className: 'stf-notice' }, t('saved')) : null,
               ),
       )

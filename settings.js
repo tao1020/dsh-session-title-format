@@ -17,6 +17,16 @@ function validateEffort(value) {
   return value
 }
 
+export function settingsSnapshot(routes, reasoningEffort) {
+  return JSON.stringify([routes.map(({ provider, model }) => [provider, model]), reasoningEffort])
+}
+
+export function checkSnapshot(expected, routes, effort) {
+  if (expected !== undefined && expected !== settingsSnapshot(routes, effort)) {
+    throw new Error('Title settings changed in another window. Reload before saving.')
+  }
+}
+
 /**
  * Create the settings controller instance.
  * @param options - access to the effective routes, reasoning effort, persistence, and writability.
@@ -27,6 +37,8 @@ function validateEffort(value) {
  * @returns a Connection RPC handler-compatible object.
  */
 export function createSettingsController(options) {
+  let saving = false
+  const effort = () => options.readReasoningEffort?.() ?? DEFAULT_REASONING_EFFORT
   return {
     async handle(endpoint, payload, _signal, peer) {
       if (peer?.principal?.kind !== 'owner') {
@@ -38,7 +50,7 @@ export function createSettingsController(options) {
             ok: true,
             value: {
               routes: options.readRoutes().map(route => ({ provider: route.provider, model: route.model })),
-              reasoningEffort: options.readReasoningEffort?.() ?? DEFAULT_REASONING_EFFORT,
+              reasoningEffort: effort(),
               writable: options.writable(),
             },
           }
@@ -47,15 +59,27 @@ export function createSettingsController(options) {
           if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
             throw new Error('Expected an object request')
           }
-          if (Object.keys(payload).some(key => key !== 'routes' && key !== 'reasoningEffort')) {
+          if (Object.keys(payload).some(key => !['routes', 'reasoningEffort', 'expected'].includes(key))) {
             throw new Error('Unexpected request field')
           }
+          if (!Array.isArray(payload.routes)) throw new Error('Provide routes explicitly; use [] to follow the session')
           const routes = normalizeRoutes(payload.routes)
-          const reasoningEffort = validateEffort(payload.reasoningEffort)
+          const reasoningEffort = validateEffort(payload.reasoningEffort === undefined ? effort() : payload.reasoningEffort)
           if (!options.writable()) {
             return failure('session-title-format/read-only', 'Title model settings cannot be saved in this profile')
           }
-          await options.writeRoutes(routes, reasoningEffort)
+          if (saving) return failure('session-title-format/busy', 'A title settings save is already in progress')
+          if (_signal?.aborted) return failure('session-title-format/aborted', 'Save cancelled')
+          checkSnapshot(payload.expected, options.readRoutes(), effort())
+          saving = true
+          try {
+            await options.writeRoutes(routes, reasoningEffort, payload.expected, _signal)
+          } catch (error) {
+            if (_signal?.aborted && error === _signal.reason) return failure('session-title-format/aborted', 'Save cancelled')
+            throw error
+          } finally {
+            saving = false
+          }
           return { ok: true, value: { routes, reasoningEffort } }
         }
         return failure('session-title-format/unknown-endpoint', `Unknown endpoint: ${String(endpoint)}`)

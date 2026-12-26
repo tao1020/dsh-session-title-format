@@ -85,6 +85,50 @@ test('unknown endpoints fail clearly', async () => {
   assert.equal(result.error.code, 'session-title-format/unknown-endpoint')
 })
 
+test('set refuses missing routes instead of clearing them and omitted effort keeps its value', async () => {
+  const { instance, writes } = controller({ readReasoningEffort: () => 'high' })
+  const missing = await instance.handle('set', {}, new AbortController().signal, owner)
+  assert.equal(missing.ok, false)
+  assert.match(missing.error.message, /routes explicitly/u)
+  assert.equal(writes.length, 0)
+  const kept = await instance.handle('set', { routes: [{ provider: 'p1', model: 'm1' }] }, new AbortController().signal, owner)
+  assert.equal(kept.ok, true)
+  assert.equal(kept.value.reasoningEffort, 'high')
+})
+
+test('set serializes concurrent writes and rejects a stale or aborted save', async () => {
+  let release
+  let routes = [{ provider: 'old', model: 'm' }]
+  const writes = []
+  const { instance } = controller({
+    readRoutes: () => routes,
+    writeRoutes: async (next, effort) => {
+      writes.push(next)
+      await new Promise(resolve => { release = resolve })
+      routes = next
+    },
+  })
+  const first = instance.handle('set', { routes: [{ provider: 'new', model: 'm' }] }, new AbortController().signal, owner)
+  const second = await instance.handle('set', { routes: [] }, new AbortController().signal, owner)
+  assert.equal(second.error.code, 'session-title-format/busy')
+  release()
+  assert.equal((await first).ok, true)
+  assert.equal(writes.length, 1)
+
+  const stale = await instance.handle('set', {
+    routes: [], expected: JSON.stringify([[['stale', 'm']], 'off']),
+  }, new AbortController().signal, owner)
+  assert.equal(stale.ok, false)
+  assert.match(stale.error.message, /changed in another window/u)
+  assert.equal(writes.length, 1)
+
+  const aborter = new AbortController()
+  aborter.abort()
+  const aborted = await instance.handle('set', { routes: [] }, aborter.signal, owner)
+  assert.equal(aborted.error.code, 'session-title-format/aborted')
+  assert.equal(writes.length, 1)
+})
+
 test('the host plugin registers the RPC and saves through configEditor', async () => {
   process.env.HOME = mkdtempSync(join(tmpdir(), 'title-settings-'))
   const plugin = await import('../index.js')
@@ -159,6 +203,22 @@ test('the host plugin registers the RPC and saves through configEditor', async (
   assert.equal(edits[0].targetWords, 6)
   assert.equal('provider' in edits[0], false)
   assert.equal('model' in edits[0], false)
+  const after = await handler('get', {}, new AbortController().signal, owner)
+  assert.deepEqual(after.value.routes, edits[0].routes)
+  const draft = { routes: [], expected: JSON.stringify([[['p1', 'm1']], 'off']) }
+  const changed = await handler('set', draft, new AbortController().signal, owner)
+  assert.equal(changed.ok, false, 'the editor state has changed after the initial check')
+  assert.match(changed.error.message, /changed in another window/)
+  const queued = new AbortController()
+  editor.edit = async (_, change) => {
+    queued.abort()
+    edits.push(change(edits[0]))
+  }
+  const stopped = await handler('set', draft, queued.signal, owner)
+  assert.equal(stopped.ok, false)
+  assert.equal(stopped.error.code, 'session-title-format/aborted')
+  assert.equal(edits.length, 1)
+  assert.deepEqual((await handler('get', {}, new AbortController().signal, owner)).value, after.value)
   assert.equal(typeof ctx.cleanup, 'function')
   await ctx.cleanup()
   assert.equal(disposed, true)
