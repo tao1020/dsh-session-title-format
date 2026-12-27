@@ -1,5 +1,6 @@
 /** Automatic session titles shaped as `[<component>]<task>`, without numbers. */
 
+import { createRequire } from 'node:module'
 import { executeTitleRequest, resolveExecutionConfig } from './llm.js'
 import { formatTitleFromText } from './format.js'
 import { buildTitleInput } from './context.js'
@@ -17,6 +18,18 @@ function assertTarget(field, value) {
     throw new Error(`session-title-format: ${field} must be a positive integer`)
   }
   return value
+}
+
+// Resolve only from the running installation, never from the session workspace.
+function nativeBinder(ctx) {
+  const anchor = ctx.get?.('profileContext')?.installAnchor
+  if (!anchor) return
+  try {
+    const { bindSessionTitleModel } = createRequire(anchor)('@deepseek-ai/dsh-session-title-llm')
+    if (typeof bindSessionTitleModel === 'function') return bindSessionTitleModel
+  } catch (error) {
+    if (error?.code !== 'MODULE_NOT_FOUND') ctx.logger?.warn?.('session-title-format: native title binding unavailable')
+  }
 }
 
 /** Validate and detach the plugin configuration. */
@@ -77,6 +90,21 @@ function textFromResponse(response) {
 export function apply(ctx, config) {
   const resolved = resolveConfig(config)
   const titleProvider = name
+  const bind = nativeBinder(ctx)
+  let slot
+  // The host binding follows service replacement and belongs to this activation.
+  if (resolved.useNativeTitleModel && bind) {
+    try {
+      slot = bind(ctx, 'bundle')
+    } catch {
+      ctx.logger?.warn?.('session-title-format: native title binding failed; title generation paused')
+    }
+  }
+  const nativeAvailable = () => Boolean(bind && ctx.get('auxiliaryModel') &&
+    (!resolved.useNativeTitleModel || typeof slot?.resolve === 'function'))
+  function requireNative() {
+    if (!nativeAvailable()) throw new Error('Native title service unavailable')
+  }
   ctx.sessionTitle.register({
     id: titleProvider,
     automatic: 'all-prompts',
@@ -94,12 +122,21 @@ export function apply(ctx, config) {
         maxInputBytes: resolved.maxInputBytes,
       })
       const system = systemPrompt(resolved, current !== undefined)
-      const routes = resolved.routes.length > 0 ? resolved.routes : [request.route]
+      // Capture the selection once, even if a max-token retry spans a preference change.
+      const native = resolved.useNativeTitleModel
+      let selection
+      const resolveSlot = native ? async signal => {
+        // rc.1 silently returns the primary route when the service disappears.
+        requireNative()
+        selection ??= await slot.resolve(request.route, signal)
+        return selection
+      } : undefined
+      const routes = resolved.routes.length > 0 ? resolved.routes : [native ? undefined : request.route]
       const failures = []
       let logged = false
       const sessionId = request.session.id
       for (const route of routes) {
-        const label = route === undefined ? 'session route' : redact(`${route.provider}/${route.model}`).slice(0, 256)
+        const label = native ? 'native title slot' : route === undefined ? 'session route' : redact(`${route.provider}/${route.model}`).slice(0, 256)
         let maxTokens = resolved.maxOutputTokens
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (request.signal?.aborted) throw new Error('session-title-format: title request aborted')
@@ -109,6 +146,8 @@ export function apply(ctx, config) {
               input: context.input,
               messageSeqs: context.messageSeqs,
               route,
+              resolveSlot,
+              checkAvailable: native ? requireNative : undefined,
               maxTokens,
               logRequest: !logged,
               onRequestLogged: () => { logged = true },
@@ -158,7 +197,7 @@ export function apply(ctx, config) {
               provider: route?.provider,
               model: route?.model,
               maxTokens,
-              reasoningEffort: resolved.reasoningEffort,
+              reasoningEffort: native ? selection?.requestedEffort : resolved.reasoningEffort,
               code,
               message,
             })
@@ -169,14 +208,14 @@ export function apply(ctx, config) {
       logTitleFailure({
         event: 'all-routes-failed',
         sessionId,
-        attempts: routes.map(route => (route === undefined ? 'session route' : `${route.provider}/${route.model}`)),
+        attempts: native ? ['native title slot'] : routes.map(route => (route === undefined ? 'session route' : `${route.provider}/${route.model}`)),
         message: failures.join('; '),
       })
       throw new Error(`session-title-format: all title model routes failed (${failures.join('; ')})`)
     },
   })
 
-  registerSettingsRpc(ctx, resolved)
+  registerSettingsRpc(ctx, resolved, nativeAvailable)
 }
 
 /**
@@ -184,7 +223,7 @@ export function apply(ctx, config) {
  * @param ctx - plugin context.
  * @param resolved - validated plugin configuration.
  */
-function registerSettingsRpc(ctx, resolved) {
+function registerSettingsRpc(ctx, resolved, nativeAvailable) {
   if (typeof ctx.inject !== 'function') return
   ctx.inject(['connection', 'webServer'], uiCtx => {
     const entry = ctx.fiber?.entry
@@ -194,28 +233,38 @@ function registerSettingsRpc(ctx, resolved) {
       readRoutes: () => resolved.routes,
       readReasoningEffort: () => resolved.reasoningEffort,
       writable,
-      writeRoutes: async (routes, reasoningEffort, expected, signal) => {
+      nativeAvailable,
+      readNative: () => resolved.useNativeTitleModel,
+      writeRoutes: async (routes, reasoningEffort, expected, signal, useNativeTitleModel) => {
         if (!entry || !editor) throw new Error('Title model settings cannot be saved in this profile')
         await editor.edit(entry, current => {
           // The editor may have queued this change behind a save from another window.
           signal?.throwIfAborted()
+          if (expected === undefined && current?.useNativeTitleModel === true) {
+            throw new Error('Reload title settings before changing native mode')
+          }
           if (expected !== undefined) {
             const actual = resolveExecutionConfig({
               maxInputBytes: resolved.maxInputBytes, maxOutputTokens: resolved.maxOutputTokens,
               timeoutMs: resolved.timeoutMs, ...current,
             })
-            checkSnapshot(expected, actual.routes, actual.reasoningEffort)
+            checkSnapshot(expected, actual.routes, actual.reasoningEffort, actual.useNativeTitleModel)
           }
+          // Only validate here: the editor may still reject or roll back this write.
+          if (useNativeTitleModel && !nativeAvailable()) throw new Error('Native title service unavailable')
           const next = {
             ...(current ?? {}),
             routes: routes.map(route => ({ provider: route.provider, model: route.model })),
             reasoningEffort,
           }
           // Drop the legacy single-route fields once an explicit list is saved.
+          if (useNativeTitleModel) next.useNativeTitleModel = true
+          else delete next.useNativeTitleModel
           delete next.provider
           delete next.model
           return next
         })
+        resolved.useNativeTitleModel = useNativeTitleModel
         resolved.routes = routes.map(route => ({ ...route }))
         resolved.reasoningEffort = reasoningEffort
       },

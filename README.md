@@ -48,7 +48,7 @@ The title model sees a bounded selection of the earliest requests, representativ
 
 ## Install
 
-Install the directory as a local bundle (`plugin_manager` `install_bundle`, or **Plugins** > **Add plugin**), then start a new session or send a message in an existing one. No extra dependencies are needed: the plugin imports nothing from DSH. Uninstall or disable the bundle to return to the shipped free-form titles.
+Install the directory as a local bundle (`plugin_manager` `install_bundle`, or **Plugins** > **Add plugin**), then start a new session or send a message in an existing one. No extra dependencies are needed. Native title routing optionally uses the host’s public title helper. Uninstall or disable the bundle to return to the shipped free-form titles.
 
 ## Configuration
 
@@ -68,9 +68,13 @@ routes:
 
 The title request tries routes in order. If a route is unavailable, its call fails, it times out, its stream uses tools, exceeds output bounds, or its title is unusable or sensitive, the next route is tried automatically. The request deadline is enforced independently of provider cooperation: a stalled `prepareCall`, stalled stream, or stalled cleanup cannot hold the title flow until that provider answers, and a late answer cannot replace a fallback result. When the list is empty (the default), the title request uses the current session's model route. The legacy single `provider`/`model` configuration pair is still accepted and behaves like a one-entry list; saving from the settings page writes `routes` and removes those two fields.
 
+**Optional DSH routing (0.4.0-rc.1):** With an empty priority list, check **Use the DSH session title model and reasoning effort** and save to opt in (`useNativeTitleModel: true`). This authorizes DSH’s session-title policy, including Automatic, to send the sampled conversation to another provider and incur charges. Configure the task in plugin settings and the shared default under Models. The native task controls effort instead of the plugin selector. Reset and save to follow the session again. Adding a custom route clears the opt-in; configured routes and legacy pairs always win. If the title preference row (`auxiliary-model-session-title`) is missing or disabled, DSH uses its shared auxiliary policy, which may select a different provider. This differs from losing the auxiliary service itself: if the service or binding is unavailable, native generation pauses rather than switching to the session model. Uncheck the option and save to resume with the session model. Native resolution and call errors never trigger plugin fallback.
+
+DSH allows one title provider. The bundle patch disables the default first-prompt generator (`session-title-llm`) and the experimental generator (`optional-session-title-all-prompts`) if present. Later patches must not enable another generator. The plugin does not change the host’s auxiliary preferences.
+
 The first prepared request in a generation logs a `session/title-llm-request` event. Retries and fallback routes do not duplicate it. The event includes redacted input and the provider/model identity, not private route extensions. The plugin filters common credential flags, folded headers and indented YAML secrets. This is a heuristic: never put secrets in titles. Failed routes and the exhausted summary go to `~/.local/state/dsh-session-title-format/failures.log` (bounded fields, redacted, rotates at 256 KB, mode `0600`; symlinks and multiply linked files are refused).
 
-Settings saves include an optimistic snapshot: a missing `routes` field is rejected instead of clearing the list, omitted reasoning effort keeps its current value, and concurrent saves return busy. The editor checks the snapshot and cancellation again before changing the config. Cancellation cannot undo a committed change. An incomplete or mismatched response keeps the draft for verification.
+Settings saves include an optimistic snapshot: a missing `routes` field is rejected instead of clearing the list, omitted reasoning effort keeps its current value, and concurrent saves return busy. The editor checks the snapshot and cancellation again before changing the config. Only the new plugin activation binds the native task, never the editor callback. Cancellation cannot undo a committed change. An incomplete or mismatched response keeps the draft for verification.
 
 Reasoning models may spend the entire small `maxOutputTokens` budget on reasoning and stop before writing a title. When a route ends with `max-tokens`, the plugin retries that same route once with a larger budget (at least 4096 tokens, capped at 8192) before moving to the next route; the 512 default avoids most first-attempt truncations on reasoning models.
 

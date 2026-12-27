@@ -20,7 +20,7 @@ function text(node) {
   return typeof node === 'string' || typeof node === 'number' ? String(node) : node?.children?.map(text).join('') ?? ''
 }
 
-async function mount({ writable = true, routes = [{ provider: 'p1', model: 'alpha' }], deferred } = {}) {
+async function mount({ nativeAvailable, useNativeTitleModel, writable = true, routes = [{ provider: 'p1', model: 'alpha' }], deferred } = {}) {
   let definition
   new Function('window', source)({ __ModuleLoader__: { load(value) { definition = value } } })
   const hooks = []
@@ -75,7 +75,7 @@ async function mount({ writable = true, routes = [{ provider: 'p1', model: 'alph
     locale: { register: () => () => {}, bind: () => key => key },
     connection: { rpc: { call: async (channel, endpoint, payload) => {
       if (endpoint === 'get') {
-        return { ok: true, value: { routes, reasoningEffort: 'off', writable } }
+        return { ok: true, value: { routes, reasoningEffort: 'off', writable, nativeAvailable, useNativeTitleModel } }
       }
       setCalls.push({ channel, endpoint, payload })
       if (deferred) return new Promise(resolve => { resolveSave = resolve })
@@ -93,9 +93,9 @@ async function mount({ writable = true, routes = [{ provider: 'p1', model: 'alph
       if (args[0] === 'set') {
         setCalls.push({ channel: '/session-title-format', endpoint: 'set', payload: args[1] })
         if (deferred) return new Promise(resolve => { resolveSave = resolve })
-        return { ok: true, value: { routes: args[1].routes, reasoningEffort: args[1].reasoningEffort } }
+        return { ok: true, value: { routes: args[1].routes, reasoningEffort: args[1].reasoningEffort, useNativeTitleModel: args[1].useNativeTitleModel } }
       }
-      return { ok: true, value: { routes, reasoningEffort: 'off', writable } }
+      return { ok: true, value: { routes, reasoningEffort: 'off', writable, nativeAvailable, useNativeTitleModel } }
     })()
     if (!result?.ok) throw new Error(result?.error?.message || 'Request failed')
     return result.value
@@ -228,4 +228,41 @@ test('all controls are locked while save is pending and released on failure for 
   assert.ok(text(ui.nodes(node => node.type === 'section')[0]).includes('saveError'))
   assert.ok(text(ui.nodes(node => node.type === 'section')[0]).includes('changed in another window'))
   assert.ok(byText(ui, 'reload').length === 1)
+})
+
+test('an unavailable native slot stays checked and can be disabled', async () => {
+  const ui = await mount({ routes: [], useNativeTitleModel: true })
+  const checkbox = byId(ui, 'stf-native')[0].props
+  assert.equal(checkbox.checked, true)
+  assert.equal(checkbox.disabled, false)
+  assert.equal(text(byId(ui, checkbox['aria-describedby'])[0]), 'nativeMissing')
+  checkbox.onChange({ target: { checked: false } })
+  await ui.flush()
+  byText(ui, 'save')[0].props.onClick()
+  await ui.flush()
+  assert.equal(ui.setCalls[0].payload.useNativeTitleModel, false)
+})
+
+test('native titles require opt-in, show the disclosure, lock effort and support reset', async () => {
+  assert.equal(byId(await mount({ routes: [] }), 'stf-native').length, 0)
+  assert.equal(byId(await mount({ nativeAvailable: true }), 'stf-native').length, 0)
+  const options = { routes: [], nativeAvailable: true }
+  assert.equal(byId(await mount({ ...options, writable: false }), 'stf-native')[0].props.disabled, true)
+  const ui = await mount(options)
+  const checkbox = () => byId(ui, 'stf-native')[0].props
+  assert.equal(checkbox().checked, false)
+  assert.equal(text(byId(ui, checkbox()['aria-describedby'])[0]), 'nativeHint')
+  checkbox().onChange({ target: { checked: true } })
+  await ui.flush()
+  assert.equal(byId(ui, 'stf-reasoning-effort')[0].props.disabled, true)
+  byText(ui, 'save')[0].props.onClick()
+  await ui.flush()
+  assert.equal(ui.setCalls[0].payload.useNativeTitleModel, true)
+  byText(ui, 'reset')[0].props.onClick()
+  await ui.flush()
+  assert.equal(checkbox().checked, false)
+  byText(ui, 'save')[0].props.onClick()
+  await ui.flush()
+  assert.equal(ui.setCalls[1].payload.useNativeTitleModel, false)
+  assert.equal(ui.setCalls[1].payload.expected, JSON.stringify([[], 'off', true]))
 })
