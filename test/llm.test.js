@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { assembleChunks, normalizeRoutes, resolveExecutionConfig, selectReasoningEffort } from '../llm.js'
+import { assembleChunks, executeTitleRequest, normalizeRoutes, resolveExecutionConfig, selectReasoningEffort } from '../llm.js'
 
 async function* chunks(...items) {
   for (const item of items) yield item
@@ -95,4 +95,94 @@ test('an explicit route list takes precedence over the legacy single route', () 
     { provider: 'primary', model: 'm1' },
     { provider: 'fallback', model: 'm2' },
   ])
+})
+
+function titleContext(stream, prepareCall = async () => ({ config: { provider: 'p', model: 'm' }, stream })) {
+  const events = []
+  return {
+    events,
+    ctx: {
+      llm: { prepareCall },
+      session: { append: (...args) => events.push(args) },
+    },
+  }
+}
+
+const request = () => ({
+  route: { provider: 'p', model: 'm' },
+  session: { id: 'session-1', append() {} },
+  signal: new AbortController().signal,
+})
+const prepared = { system: 'system', input: 'input', messageSeqs: [1] }
+
+test('a prepared call ignores abort and still hits the hard deadline without logging a late request', async () => {
+  const { ctx, events } = titleContext(undefined, () => new Promise(() => {}))
+  await assert.rejects(
+    () => executeTitleRequest(ctx, { ...base, timeoutMs: 20, reasoningEffort: 'off' }, request(), 'test', prepared),
+    /title request timed out/u,
+  )
+  assert.equal(events.length, 0)
+})
+
+test('a stream that never yields and ignores cancellation times out', async () => {
+  const { ctx } = titleContext(undefined, async () => ({
+    config: { provider: 'p', model: 'm' },
+    stream: () => ({ [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }) }),
+  }))
+  await assert.rejects(
+    () => executeTitleRequest(ctx, { ...base, timeoutMs: 20, reasoningEffort: 'off' }, request(), 'test', prepared),
+    /title request timed out/u,
+  )
+})
+
+test('cleanup that never finishes cannot hold a finished stream, and caller abort is preserved', async () => {
+  const stream = {
+    [Symbol.asyncIterator]: () => {
+      let done = false
+      return {
+        next: async () => done ? { done: true } : ((done = true), { done: false, value: { type: 'finish', reason: { kind: 'stop' } } }),
+        return: () => new Promise(() => {}),
+      }
+    },
+  }
+  const { ctx } = titleContext(undefined, async () => ({ config: { provider: 'p', model: 'm' }, stream: () => stream }))
+  await assert.rejects(
+    () => executeTitleRequest(ctx, { ...base, timeoutMs: 20, reasoningEffort: 'off' }, request(), 'test', prepared),
+    /title request timed out/u,
+  )
+  const abort = new AbortController()
+  abort.abort(new Error('caller cancelled'))
+  await assert.rejects(
+    () => executeTitleRequest(ctx, { ...base, reasoningEffort: 'off' }, { ...request(), signal: abort.signal }, 'test', prepared),
+    /caller cancelled/u,
+  )
+})
+
+test('tool calls, oversized text, and excessive chunks are rejected', async () => {
+  await assert.rejects(() => assembleChunks(chunks({ type: 'block-start', index: 0, blockType: 'tool-call' })), /tool calls are not allowed/u)
+  await assert.rejects(() => assembleChunks(chunks({ type: 'finish', reason: { kind: 'tool-calls' } })), /tool calls are not allowed/u)
+  await assert.rejects(() => assembleChunks(chunks({ type: 'text-delta', index: 0, text: 'x'.repeat(20000) })), /exceeds stream limit/u)
+  let current = chunks()
+  async function* many() {
+    for (let index = 0; index < 17000; index += 1) yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  current = many()
+  await assert.rejects(() => assembleChunks(current), /too many stream chunks/u)
+})
+
+test('a late stream cannot change the timed-out call result', async () => {
+  const { ctx } = titleContext(undefined, async () => ({
+    config: { provider: 'p', model: 'm' },
+    stream: async function* () {
+      await new Promise(resolve => setTimeout(resolve, 70))
+      yield { type: 'text-delta', index: 0, text: '[late]迟到' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }))
+  await assert.rejects(
+    () => executeTitleRequest(ctx, { ...base, timeoutMs: 15, reasoningEffort: 'off' }, request(), 'test', prepared),
+    /title request timed out/u,
+  )
+  await new Promise(resolve => setTimeout(resolve, 70))
 })

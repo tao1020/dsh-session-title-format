@@ -229,3 +229,11 @@ test('slowly appending unsupported details inside the same project keeps the mai
     providerId,
   }), true)
 })
+
+test('a safe large watermark and duplicate source seqs do not overflow or double-count', () => {
+  const seqs = Array.from({ length: 200000 }, (_, index) => index + 1)
+  const messages = [{ seq: 200001, text: '新消息' }, { seq: 200001, text: '重复条目' }, { seq: 200002, text: '下一条' }]
+  assert.deepEqual(freshMessages(messages, snapshot('[pins]工作', seqs)).map(message => message.seq), [200001, 200002])
+  assert.deepEqual(freshMessages(messages, snapshot('[pins]工作', [200001])).map(message => message.seq), [200002])
+  assert.doesNotThrow(() => extractTerms('测试'.repeat(200000)))
+})
