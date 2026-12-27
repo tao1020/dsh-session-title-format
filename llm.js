@@ -82,6 +82,7 @@ export function resolveExecutionConfig(config) {
     maxOutputTokens: assertPositiveInteger('maxOutputTokens', value.maxOutputTokens),
     timeoutMs,
     routes,
+    ...(routes.length === 0 && value.useNativeTitleModel === true ? { useNativeTitleModel: true } : {}),
     reasoningEffort,
   }
 }
@@ -222,27 +223,34 @@ export async function executeTitleRequest(ctx, config, request, titleProvider, p
   if (inputBytes > config.maxInputBytes) {
     throw new Error(`session-title-format: input is ${inputBytes} bytes, exceeding maxInputBytes ${config.maxInputBytes}`)
   }
-  const source = prepared.route ?? request.route
-  if (source === undefined) {
-    throw new Error('session-title-format: no model route is available; choose a model in settings or use a session with a selected model')
-  }
-  // The session route can carry host-only metadata. Persist only the exact model identity.
-  const [route] = normalizeRoutes([source])
-  if (unsafeTitle(route.provider) || unsafeTitle(route.model)) {
-    throw new Error('session-title-format: sensitive or oversized model identity')
-  }
-  const messages = [userMessage(prepared.input)]
-  return withDeadline(request.signal, config.timeoutMs, signal =>
-    runCall(ctx, config, request, titleProvider, prepared, route, messages, signal))
+  return withDeadline(request.signal, config.timeoutMs, async signal => {
+    const selected = await prepared.resolveSlot?.(signal)
+    signal.throwIfAborted()
+    prepared.checkAvailable?.()
+    if (prepared.resolveSlot && (!selected?.route || typeof selected.configure !== 'function')) {
+      throw new Error('session-title-format: invalid native title selection')
+    }
+    const source = selected?.route ?? prepared.route ?? request.route
+    if (source === undefined) {
+      throw new Error('session-title-format: no model route is available; choose a model in settings or use a session with a selected model')
+    }
+    // The session route can carry host-only metadata. Persist only the exact model identity.
+    const [route] = normalizeRoutes([source])
+    if (unsafeTitle(route.provider) || unsafeTitle(route.model)) {
+      throw new Error('session-title-format: sensitive or oversized model identity')
+    }
+    return runCall(ctx, config, request, titleProvider, prepared, route, [userMessage(prepared.input)], signal, selected?.configure)
+  })
 }
 
-async function runCall(ctx, config, request, titleProvider, prepared, route, messages, signal) {
+async function runCall(ctx, config, request, titleProvider, prepared, route, messages, signal, configure) {
   const maxTokens = prepared.maxTokens ?? config.maxOutputTokens
-  const call = await ctx.llm.prepareCall({ ...route, maxTokens }, signal, (controls, model) => {
+  const call = await ctx.llm.prepareCall({ ...route, maxTokens }, signal, configure ?? ((controls, model) => {
     const effort = selectReasoningEffort(config.reasoningEffort, model)
     return effort === undefined ? controls : { ...controls, reasoningEffort: effort }
-  })
+  }))
   signal.throwIfAborted()
+  prepared.checkAvailable?.()
   const options = {
     ...call.config,
     messages,

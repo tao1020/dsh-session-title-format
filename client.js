@@ -13,7 +13,10 @@ window.__ModuleLoader__.load({
       title: '标题模型',
       description: '设置自动生成会话标题时使用的模型。按优先级从高到低依次尝试，前一个模型不可用或请求失败时会自动回退到下一个。',
       priority: '优先级',
-      empty: '尚未配置模型，当前使用会话所选的模型生成标题。',
+      empty: '保存后使用会话所选的模型生成标题。',
+      native: '使用 DSH 原生会话标题模型和推理档位',
+      nativeHint: '保存后，DSH 可能把会话内容发给其他提供商，并产生费用。如果会话标题偏好设置缺失或已停用，DSH 会使用共享辅助模型策略（包括自动选择）。',
+      nativeMissing: '原生标题服务不可用，已暂停生成标题。取消勾选并保存可改用会话模型。',
       addModel: '添加模型',
       filter: '按提供商、模型名称或 ID 筛选',
       noMatch: '没有匹配的可添加模型，请换个关键词。',
@@ -50,7 +53,10 @@ window.__ModuleLoader__.load({
       title: 'Title models',
       description: 'Choose the models used to generate session titles. Models are tried in priority order; if one is unavailable or fails, the next one is used automatically.',
       priority: 'Priority',
-      empty: 'No models configured. Titles currently use the model selected by each session.',
+      empty: 'Saving uses the model selected by each session.',
+      native: 'Use the DSH session title model and reasoning effort',
+      nativeHint: 'DSH may send conversation content to another provider and incur charges. If the title preference row is missing or disabled, DSH uses the shared auxiliary policy, including Automatic.',
+      nativeMissing: 'Native title service unavailable. Title generation is paused. Uncheck and save to use the session model.',
       addModel: 'Add model',
       filter: 'Filter by provider, model name or ID',
       noMatch: 'No available models match. Try a different search.',
@@ -116,6 +122,8 @@ window.__ModuleLoader__.load({
 .stf-notice{margin-top:12px;color:var(--dsw-alias-state-success-primary)}
 .stf-error{margin-top:12px;color:var(--dsw-alias-state-error-primary);overflow-wrap:anywhere}
 .stf-warn{margin-top:12px;color:var(--dsw-alias-state-warn-primary);overflow-wrap:anywhere}
+.stf-native{display:inline-flex;align-items:center;min-block-size:44px;gap:.65rem;cursor:pointer}
+.stf-native:has(:disabled){opacity:.65;cursor:not-allowed}
 .stf-hint{margin-top:8px;color:var(--dsw-alias-label-secondary);font-size:12px}
 `
 
@@ -137,6 +145,9 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = useState(false)
       const [saveError, setSaveError] = useState(null)
       const [notice, setNotice] = useState(false)
+      const [available, setAvailable] = useState(false)
+      const [savedNative, setSavedNative] = useState(false)
+      const [native, setNative] = useState(false)
       const [savedEffort, setSavedEffort] = useState('off')
       const [draftEffort, setDraftEffort] = useState('off')
 
@@ -156,6 +167,9 @@ window.__ModuleLoader__.load({
           ])
           if (!Array.isArray(config?.routes)) throw new Error(t('loadError'))
           const routes = config.routes
+          setAvailable(config.nativeAvailable === true)
+          setSavedNative(config.useNativeTitleModel === true)
+          setNative(config.useNativeTitleModel === true)
           setSaved(routes)
           setDraft(routes.map(route => ({ provider: route.provider, model: route.model })))
           setWritable(Boolean(config?.writable))
@@ -226,6 +240,7 @@ window.__ModuleLoader__.load({
         const [provider, model] = pair
         const key = `${provider}\u0000${model}`
         if (draft.some(route => `${route.provider}\u0000${route.model}` === key)) return
+        setNative(false)
         setDraft([...draft, { provider, model }])
         setNotice(false)
       }
@@ -236,13 +251,16 @@ window.__ModuleLoader__.load({
         setSaveError(null)
         setNotice(false)
         try {
-          const expected = JSON.stringify([saved.map(({ provider, model }) => [provider, model]), savedEffort])
-          const result = await call('set', { routes: draft, reasoningEffort: draftEffort, expected })
-          if (result?.reasoningEffort !== draftEffort || !Array.isArray(result.routes) ||
+          const expected = JSON.stringify([saved.map(({ provider, model }) => [provider, model]), savedEffort, ...savedNative ? [true] : []])
+          const result = await call('set', { routes: draft, reasoningEffort: draftEffort, expected,
+            ...native || savedNative ? { useNativeTitleModel: native } : {},
+          })
+          if ((result?.useNativeTitleModel === true) !== native || result?.reasoningEffort !== draftEffort || !Array.isArray(result.routes) ||
             result.routes.length !== draft.length || draft.some(({ provider, model }, index) =>
               result.routes[index]?.provider !== provider || result.routes[index]?.model !== model)) {
             throw new Error(t('unconfirmed'))
           }
+          setSavedNative(native)
           setSaved(draft)
           setSavedEffort(draftEffort)
           setNotice(true)
@@ -253,7 +271,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const dirty = JSON.stringify(saved) !== JSON.stringify(draft) || savedEffort !== draftEffort
+      const dirty = savedNative !== native || JSON.stringify(saved) !== JSON.stringify(draft) || savedEffort !== draftEffort
 
       return h(
         'section',
@@ -286,7 +304,15 @@ window.__ModuleLoader__.load({
                   { className: 'stf-card' },
                   h('h3', null, `${t('priority')} · ${draft.length}/20`),
                   draft.length === 0
-                    ? h('p', { className: 'stf-muted' }, t('empty'))
+                    ? h(React.Fragment, null,
+                        (available || savedNative) && h('label', { className: 'stf-native' },
+                          h('input', {
+                            id: 'stf-native', type: 'checkbox', checked: native, disabled: locked || (!available && !native),
+                            'aria-describedby': 'stf-native-hint',
+                            onChange: event => { setNative(event.target.checked); setNotice(false) },
+                          }), t('native')),
+                        (available || savedNative) && h('p', { id: 'stf-native-hint', className: 'stf-hint' }, t(available ? 'nativeHint' : 'nativeMissing')),
+                        !native && h('p', { className: 'stf-muted' }, t('empty')))
                     : h(
                         'ol',
                         { className: 'stf-rows', role: 'list' },
@@ -409,7 +435,7 @@ window.__ModuleLoader__.load({
                         'aria-describedby': 'stf-effort-hint',
                         className: 'stf-select',
                         value: draftEffort,
-                        disabled: !writable || saving,
+                        disabled: locked || native,
                         onChange: event => { setDraftEffort(event.target.value); setNotice(false) },
                       },
                       EFFORTS.map(effort => h('option', { key: effort, value: effort }, effort)),
@@ -424,8 +450,9 @@ window.__ModuleLoader__.load({
                       {
                         type: 'button',
                         className: 'stf-btn',
-                        disabled: !writable || saving || draft.length === 0,
+                        disabled: locked || (draft.length === 0 && !native),
                         onClick: () => {
+                          setNative(false)
                           setDraft([])
                           setNotice(false)
                           setSaveError(null)
@@ -436,6 +463,7 @@ window.__ModuleLoader__.load({
                     h('button', {
                       type: 'button', className: 'stf-btn', disabled: locked || !dirty,
                       onClick: () => {
+                        setNative(savedNative)
                         setDraft(saved)
                         setDraftEffort(savedEffort)
                         setNotice(false)
@@ -454,7 +482,7 @@ window.__ModuleLoader__.load({
                     ),
                     dirty && !saving && h('span', { className: 'stf-muted', role: 'status' }, t('dirty')),
                   ),
-                  h('p', { className: 'stf-hint' }, t('resetHint')),
+                  !native && h('p', { className: 'stf-hint' }, t('resetHint')),
                 ),
                 saveError ? h('p', { role: 'alert', className: 'stf-error' }, `${t('saveError')}: ${saveError}`) : null,
                 saveError && h('button', { type: 'button', className: 'stf-btn', disabled: locked, onClick: () => void load() }, t('reload')),

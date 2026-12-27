@@ -1,4 +1,7 @@
-# Replace the shipped free-form title provider with unnumbered main-line titles.
+# Only one title generator can register. Replace both shipped alternatives.
+- id: session-title-llm
+  disabled: true
+
 - id: optional-session-title-all-prompts
   disabled: true
 
