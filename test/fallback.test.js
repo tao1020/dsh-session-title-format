@@ -36,13 +36,14 @@ function request(texts, currentTitle) {
  * behaviour(provider, model) returns either text, or `{ fail: message }`,
  * `{ finish: reason }`, or throws from prepareCall.
  */
-async function loadScriptedPlugin(behaviour, configuration = baseConfig) {
+async function loadScriptedPlugin(behaviour, configuration = baseConfig, fiber) {
   process.env.HOME = mkdtempSync(join(tmpdir(), 'title-fallback-'))
   const plugin = await import('../index.js')
   const calls = []
   const events = []
   let provider
   const ctx = {
+    fiber,
     logger: { warn() {}, info() {} },
     sessionTitle: { register(candidate) { provider = candidate } },
     llm: {
@@ -94,6 +95,22 @@ async function loadScriptedPlugin(behaviour, configuration = baseConfig) {
   plugin.apply(ctx, configuration)
   return { provider, calls, events }
 }
+
+test('unloading the Cordis activation cancels preparation before logging, streaming or fallback', async () => {
+  const lifetime = new AbortController()
+  const { provider, calls, events } = await loadScriptedPlugin(() => {
+    lifetime.abort()
+    return { fail: 'unloaded' }
+  }, { ...baseConfig, routes }, { signal: lifetime.signal })
+  const input = request(['测试插件重新加载'])
+  await assert.rejects(provider.generate(input), /title request aborted/)
+  assert.equal(input.signal.aborted, false)
+  assert.deepEqual(calls.map(call => call.provider), ['primary'])
+  assert.equal(calls[0].streamed, undefined)
+  assert.deepEqual(events, [])
+  await assert.rejects(provider.generate(input), /title request aborted/)
+  assert.equal(calls.length, 1)
+})
 
 test('a failing priority route falls back to the next configured model', async () => {
   const { provider, calls, events } = await loadScriptedPlugin(

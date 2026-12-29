@@ -1,3 +1,7 @@
+# v0.5.1 — DSH 0.4.1-alpha.1 lifecycle compatibility
+
+- Cancel title generation when the plugin unloads or restarts. A stale provider cannot start a fallback request or return a late generated title. Existing route preferences and manual titles are unchanged.
+
 # v0.5.0 — Native title model option, privacy and request limits
 
 - With an empty priority list, opt in to the DSH session title model and its reasoning effort. This can send samples to a different provider and incur charges. Existing routes take priority. Without opt-in, an empty list still follows the session.
