@@ -77,6 +77,51 @@ function payloadOf(call) {
   return JSON.parse(input.slice(input.indexOf('\n') + 1))
 }
 
+test('similar goals are distinguishable from the first words even without project labels', async () => {
+  const { provider, calls } = await loadPlugin(['[store]归档任务｜排查超时', '[search]索引重建 | 排查超时'])
+  const archive = await provider.generate(request(['排查对象存储归档任务超时']))
+  const search = await provider.generate(request(['排查搜索服务索引重建超时']))
+  const body = title => title.replace(/^\[[^\]]+\]/u, '')
+  assert.equal(body(archive.title), '归档任务 · 排查超时')
+  assert.equal(body(search.title), '索引重建 · 排查超时')
+  assert.equal(calls.length, 2)
+  assert.match(calls[0].system, /\[<project>\]<focus> · <goal>/u)
+  assert.match(calls[0].system, /stand alone without the project label/u)
+})
+
+test('a vague legacy title can recover its subject, then a local follow-up keeps it and its watermark', async () => {
+  const { provider } = await loadPlugin(['[cdc]Kafka 同步 · 排查延迟', '[cdc]日志 · 调整级别'])
+  const texts = ['排查 Kafka 同步延迟', '继续']
+  const recovered = await provider.generate(request(texts, snapshot('3-[cdc]排查延迟', [1])))
+  assert.equal(recovered.title, '[cdc]Kafka 同步 · 排查延迟')
+  const later = await provider.generate(request([...texts, '先调整日志级别'], snapshot(recovered.title, recovered.messageSeqs)))
+  assert.equal(later.title, recovered.title)
+  assert.deepEqual(later.messageSeqs, recovered.messageSeqs)
+})
+
+test('a separator alone cannot turn an equally short detail into a broader main line', async () => {
+  const { provider } = await loadPlugin(['[cdc]MySQL · 延迟恢复'])
+  const current = snapshot('[cdc]Kafka 同步延迟', [1])
+  const result = await provider.generate(request(['修复 Kafka 同步延迟，并检查 MySQL 延迟恢复', '继续'], current))
+  assert.equal(result.title, current.title)
+  assert.deepEqual(result.messageSeqs, [1])
+})
+
+test('switching between a middle dot and a space does not rename a session or reset its watermark', async () => {
+  for (const [title, main] of [
+    ['[cdc]Kafka 同步 · 排查延迟', 'Kafka 同步，排查延迟'],
+    ['[auth]SSO callback · fix 403', 'SSO callback fix 403'],
+  ]) {
+    const plain = title.replace(' · ', ' ')
+    for (const [before, after] of [[title, plain], [plain, title]]) {
+      const { provider } = await loadPlugin([after])
+      const result = await provider.generate(request([main, 'OK'], snapshot(before, [1])))
+      assert.equal(result.title, before)
+      assert.deepEqual(result.messageSeqs, [1])
+    }
+  }
+})
+
 test('a local follow-up cannot narrow the main line, and an old numbered title loses its number', async () => {
   const { provider, calls } = await loadPlugin(['1-[global-pins]恢复折叠功能'])
   const result = await provider.generate(request([

@@ -9,7 +9,7 @@
  * that actually support the new task.
  */
 
-import { PLACEHOLDER_COMPONENT, parseTitleParts } from './format.js'
+import { PLACEHOLDER_COMPONENT, TASK_SEPARATOR, parseTitleParts } from './format.js'
 import { boundedText } from './privacy.js'
 
 /** A move to another project needs this many new messages that support the new task. */
@@ -61,9 +61,9 @@ function supports(taskTerms, text) {
   return matched / taskTerms.size >= SUPPORT_COVERAGE
 }
 
-/** Task width in code points; a recovery or widening must be broader than the current task. */
+/** Neither the visual separator nor plain spacing adds detail to the task. */
 function taskWidth(task) {
-  return Array.from(task).length
+  return Array.from(task.replaceAll(TASK_SEPARATOR, '').replaceAll(' ', '')).length
 }
 
 /** Whether the proposed task is broader than the current one, not a narrower detail. */

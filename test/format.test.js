@@ -20,6 +20,26 @@ test('drops surplus brackets', () => {
   assert.equal(formatTitleFromText('5-[cdc][clinic]测试变更流'), '[cdc]测试变更流')
 })
 
+test('focus and goal have a single readable separator without changing names or code', () => {
+  for (const raw of ['Kafka 同步 · 排查延迟', 'Kafka 同步｜排查延迟', 'Kafka 同步 | 排查延迟', 'Kafka 同步 · ｜ | 排查延迟']) {
+    const title = formatTitleFromText(`3-【cdc】${raw}`)
+    assert.equal(title, '[cdc]Kafka 同步 · 排查延迟')
+    assert.equal(formatTitleFromText(title), title)
+  }
+  assert.equal(formatTitleFromText('[电影]让·雷诺 · 整理作品'), '[电影]让·雷诺 · 整理作品')
+  assert.equal(formatTitleFromText('[parser]A|B · fix matching'), '[parser]A|B · fix matching')
+})
+
+test('missing or clipped title parts never leave an orphan separator', () => {
+  assert.equal(formatTitleFromText('[auth] · 登录回调'), '[auth]登录回调')
+  assert.equal(formatTitleFromText('[auth]登录回调 · '), '[auth]登录回调')
+  assert.equal(formatTitleFromText('[auth]｜ · |'), undefined)
+  const focus = '字'.repeat(37)
+  assert.equal(formatTitleFromText(`[api]${focus} · 测试`), `[api]${focus}`)
+  const long = 'a'.repeat(46)
+  assert.equal(formatTitleFromText(`[api]${long} · test`), `[api]${long}`)
+})
+
 test('returns undefined when the model produced no words', () => {
   assert.equal(formatTitleFromText(''), undefined)
   assert.equal(formatTitleFromText('   \n\n - [ ] '), undefined)
