@@ -1,5 +1,6 @@
-# v0.5.1 — DSH 0.4.1-alpha.1 lifecycle compatibility
+# v0.6.0
 
+- Keep the main task recognizable when the project badge is hidden. Update the current phase as the request changes without replacing manual titles.
 - Cancel title generation when the plugin unloads or restarts. A stale provider cannot start a fallback request or return a late generated title. Existing route preferences and manual titles are unchanged.
 
 # v0.5.0 — Native title model option, privacy and request limits
