@@ -237,3 +237,20 @@ test('a safe large watermark and duplicate source seqs do not overflow or double
   assert.deepEqual(freshMessages(messages, snapshot('[pins]工作', [200001])).map(message => message.seq), [200002])
   assert.doesNotThrow(() => extractTerms('测试'.repeat(200000)))
 })
+
+test('a new phase needs only one fresh request but cannot rewrite the mission', () => {
+  const keep = (candidate, text, title = '[app]APP 建设 · 前端', seq = 2) => shouldKeepCurrentTitle({
+    currentTitle: snapshot(title, [1]), candidate, providerId,
+    messages: [{ seq: 1, text: 'APP 建设，先做前端' }, { seq, text }],
+    mainRequestTexts: ['APP 建设，先做前端'],
+  })
+  assert.equal(keep('[app]APP 建设 · 后端', '前端好了，现在做后端'), false)
+  assert.equal(keep('[app]APP 建设 · 后端', '转到后端', '[app]APP 建设'), false)
+  assert.equal(keep('[app]APP 建设 · 后端', '开始后端', '[app]APP建设前端'), false)
+  assert.equal(keep('[app]APP · 后端', '开始后端', '[app]APP 建设'), true)
+  assert.equal(keep('[app]APP 建设 · 后端', '继续'), true)
+  assert.equal(keep('[app]APP 建设 · 后端', '后端', undefined, 1), true)
+  assert.equal(keep('[app]后端 · 接口', '写后端接口'), true)
+  assert.equal(keep('[app]APP 建设', '继续'), true)
+  assert.equal(keep('[app]APP 建设 · 后端 · 接口', '后端接口'), true)
+})

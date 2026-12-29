@@ -13,13 +13,13 @@ A DeepSeek Harness bundle that replaces the shipped free-form session-title prov
 
 - `[cdc]` — one short project label (repository, product component, or workstream).
 - `Kafka 同步` — the feature, symptom, target, or key ticket ID that identifies the work. If the project name is the only clue, it can also appear here.
-- `排查延迟` — the main goal in the user's language, not the latest step. A single clear phrase needs no separator. The plugin accepts older one-phrase titles without forcing a rewrite.
+- `排查延迟` — the current major phase, not a running log. A single clear phrase needs no separator. The plugin accepts older one-phrase titles without forcing a rewrite.
 
 Titles carry **no number**. Earlier builds wrote a numeric prefix (`3-[cdc]…`); after this update the next automatic title drops it. Existing title events and session logs are never rewritten.
 
 ## How titles evolve
 
-No new command is required. Continue the conversation as usual.
+On each human prompt, keep the mission before the dot and reconsider the phase after it. For example, `[app]APP 建设 · 前端` can become `[app]APP 建设 · 后端` on one explicit request. The latest fresh message must support the proposed phase; synonyms without enough word overlap can delay a change.
 
 - A detail, acknowledgement, or clarification inside the same project does not replace the main line. A sidebar redesign followed by “restore folding” stays `[global-pins]侧栏与本地搜索优化`.
 - If the automatic title became narrower than the earliest request, the next generation can widen it back to the main line.

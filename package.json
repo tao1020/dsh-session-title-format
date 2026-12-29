@@ -1,8 +1,8 @@
 {
   "name": "@local/session-title-format",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
-  "description": "Name conversations by their project and main goal as [<project>]<task>, without numbering.",
+  "description": "Keep the mission and update the phase in [<project>]<mission> · <phase>.",
   "type": "module",
   "engines": {
     "dsh": "^0.3.0-rc.4 || ^0.4.0-alpha.1"
