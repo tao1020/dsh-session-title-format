@@ -4,14 +4,16 @@
 
 Repository: https://github.com/tao1020/dsh-session-title-format
 
-A DeepSeek Harness bundle that replaces the shipped free-form session-title provider and formats every automatic title as:
+A DeepSeek Harness bundle that replaces the shipped free-form session-title provider. Automatic titles put the distinguishing subject first, so you can skip the project label and still tell similar conversations apart:
 
 ```
-[cdc]测试kafkachangefeed
+[cdc]Kafka 同步 · 排查延迟
+[billing]月账单 · 排查延迟
 ```
 
-- `[cdc]` — one short project label chosen from the conversation (repository, product component, or workstream).
-- `测试kafkachangefeed` — the session's main line, in the user's language.
+- `[cdc]` — one short project label (repository, product component, or workstream).
+- `Kafka 同步` — the feature, symptom, target, or key ticket ID that identifies the work. If the project name is the only clue, it can also appear here.
+- `排查延迟` — the main goal in the user's language, not the latest step. A single clear phrase needs no separator. The plugin accepts older one-phrase titles without forcing a rewrite.
 
 Titles carry **no number**. Earlier builds wrote a numeric prefix (`3-[cdc]…`); after this update the next automatic title drops it. Existing title events and session logs are never rewritten.
 
@@ -27,7 +29,7 @@ No new command is required. Continue the conversation as usual.
 - Rename a session manually to keep your own title. DSH stops automatic updates for that session.
 - Installing the plugin does not batch-rename old sessions.
 
-Titles are deterministic: a stale list number, a second bracket pair, quotes, emphasis, and code fences are removed before assembly. Full-width brackets are normalized, and plain content such as `404`, versions, or years is not treated as a list number. The final title stays within the service's 120-byte ceiling, cut at grapheme boundaries so combining marks, flags, and emoji are not split. Bidi controls are removed.
+The model picks the wording; the formatter removes a stale list number, a second bracket pair, quotes, emphasis, and code fences. Full-width brackets are normalized, and plain content such as `404`, versions, or years is not treated as a list number. The final title stays within the service's 120-byte ceiling, cut at grapheme boundaries so combining marks, flags, and emoji are not split. Bidi controls and dangling separators are removed.
 
 The title model sees a bounded selection of the earliest requests, representative middle turns, the newest turns, and the current title. Tool output and search indexes are not title inputs. Selected messages and the current title are redacted within a fixed bound before the model or request log sees them; common credentials, credential-bearing URLs, user-home paths, email addresses, control characters, and bidi controls are masked or removed. This is a best-effort heuristic, not a guarantee for arbitrary secret formats. Sensitive or oversized model output is refused and the next route is tried. Manual titles are returned unchanged without calling a model.
 

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Main-line session titles",
-    "description": "Summarize the project and the conversation's main line as [<project>]<task>. Keep the project stable, omit numbers, and avoid rewriting the title for local follow-ups.",
+    "description": "Put the subject and main goal after the project label so the title also makes sense without it. Keep the main line across follow-ups and preserve manual names.",
     "detail": "docs/DETAIL.md"
   }
 }
