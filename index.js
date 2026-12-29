@@ -89,6 +89,9 @@ function textFromResponse(response) {
  */
 export function apply(ctx, config) {
   const resolved = resolveConfig(config)
+  // Capture this activation's signal while the fiber is live. A later restart
+  // may expose a new signal, but must never revive this provider's requests.
+  const lifetime = ctx.fiber?.signal
   const titleProvider = name
   const bind = nativeBinder(ctx)
   let slot
@@ -109,6 +112,7 @@ export function apply(ctx, config) {
     id: titleProvider,
     automatic: 'all-prompts',
     async generate(request) {
+      if (lifetime) request = { ...request, signal: AbortSignal.any([request.signal, lifetime]) }
       if (request.messages.length === 0) throw new Error('session-title-format: at least one source message is required')
       let current = request.currentTitle
       // An explicit user rename pins the title; never let this provider rewrite it.
@@ -152,6 +156,7 @@ export function apply(ctx, config) {
               logRequest: !logged,
               onRequestLogged: () => { logged = true },
             })
+            request.signal.throwIfAborted()
             const raw = textFromResponse(response)
             if (unsafeTitle(raw)) throw new Error('session-title-format: sensitive or oversized title output')
             const proposed = formatTitleFromText(raw)
