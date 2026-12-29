@@ -85,7 +85,7 @@ test('similar goals are distinguishable from the first words even without projec
   assert.equal(body(archive.title), '归档任务 · 排查超时')
   assert.equal(body(search.title), '索引重建 · 排查超时')
   assert.equal(calls.length, 2)
-  assert.match(calls[0].system, /\[<project>\]<focus> · <goal>/u)
+  assert.match(calls[0].system, /\[<project>\]<mission> · <phase>/u)
   assert.match(calls[0].system, /stand alone without the project label/u)
 })
 
@@ -290,4 +290,20 @@ test('the model cannot reintroduce a number', async () => {
   const { provider } = await loadPlugin(['99-[pins]整理设置页'])
   const result = await provider.generate(request(['整理设置页']))
   assert.equal(result.title, '[pins]整理设置页')
+})
+
+test('phase changes advance the watermark without losing the mission across turns', async () => {
+  const { provider } = await loadPlugin(['[app]APP 建设 · 后端', '[app]后端接口', '[app]APP 建设 · 联调'])
+  const texts = ['APP 建设，先做前端', '现在开始后端']
+  const backend = await provider.generate(request(texts, snapshot('[app]APP 建设 · 前端', [1])))
+  assert.equal(backend.title, '[app]APP 建设 · 后端')
+  assert.deepEqual(backend.messageSeqs, [1, 2])
+  texts.push('后端接口在哪？')
+  const detail = await provider.generate(request(texts, snapshot(backend.title, backend.messageSeqs)))
+  assert.equal(detail.title, backend.title)
+  assert.deepEqual(detail.messageSeqs, backend.messageSeqs)
+  texts.push('接下来联调')
+  const integration = await provider.generate(request(texts, snapshot(detail.title, detail.messageSeqs)))
+  assert.equal(integration.title, '[app]APP 建设 · 联调')
+  assert.equal(integration.messageSeqs.at(-1), 4)
 })

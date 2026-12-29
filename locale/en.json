@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Main-line session titles",
-    "description": "Put the subject and main goal after the project label so the title also makes sense without it. Keep the main line across follow-ups and preserve manual names.",
+    "description": "Keep the mission, update the current phase on new requests, and preserve manual names.",
     "detail": "docs/DETAIL.md"
   }
 }

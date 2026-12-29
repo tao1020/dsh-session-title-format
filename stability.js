@@ -155,7 +155,8 @@ export function countSupportingFreshMessages(task, messages, currentTitle) {
  * A user rename is always kept, a fallback, unparsable, placeholder, or another
  * provider's title is never protected, and a numeric prefix is ignored when parsing.
  *
- * Same project: a change is accepted only when the earliest main request
+ * Same project: a fresh phase may follow an unchanged mission. For legacy
+ * single phrases, a change is also accepted when the earliest main request
  * supports the proposed task and it widens a title the main request does not
  * already support, or widens a supported title. Narrowing a supported main
  * line, or any task the main request does not support, stays a local detail.
@@ -183,6 +184,25 @@ export function shouldKeepCurrentTitle({ currentTitle, candidate, messages, main
   const currentSupported = mainRequestSupports(previous.task, mainRequestTexts)
 
   if (previous.component === next.component) {
+    // The accepted title is the durable anchor, even after a restart or project shift.
+    const [mission, phase] = previous.task.split(TASK_SEPARATOR)
+    const [nextMission, nextPhase, extra] = next.task.split(TASK_SEPARATOR)
+    if (extra !== undefined) return true
+    // Legacy titles sometimes joined the first phase directly to the mission.
+    const prefix = nextMission.replaceAll(' ', '')
+    const legacy = mission.replaceAll(' ', '')
+    const splitLegacy = !phase && legacy.startsWith(prefix) && prefix.length >= 3
+      && /^(?:前端|后端|联调|测试|部署|frontend|backend|testing|deployment)$/iu.test(legacy.slice(prefix.length))
+      && mainRequestSupports(nextMission, mainRequestTexts)
+      && mainRequestSupports(legacy.slice(prefix.length), mainRequestTexts)
+    if ((mission === nextMission || splitLegacy) && nextPhase) {
+      if (phase === nextPhase) return true
+      // Do not recycle evidence from an older turn on a later acknowledgement.
+      const latest = messages.at(-1)
+      return !latest || !freshMessages([latest], currentTitle).length
+        || !supports(extractTerms(nextPhase), latest.text)
+    }
+    if (phase) return true
     if (!candidateSupported) return true
     // A title the main request does not cover may be pulled back to the main line.
     if (!currentSupported) return false
